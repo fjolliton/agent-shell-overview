@@ -1793,65 +1793,131 @@ as each redraw may make the entries afresh."
                         'agent-shell-overview-group project t)))
       (prop-match-beginning match))))
 
+(defun agent-shell-overview--same-row-p (id position)
+  "Return non-nil if POSITION is on the row of ID, or both are no row.
+The rows match by key, see `agent-shell-overview--key'."
+  (let ((other (tabulated-list-get-id position)))
+    (equal (and id (agent-shell-overview--key id))
+           (and other (agent-shell-overview--key other)))))
+
+(defun agent-shell-overview--draw ()
+  "Make the text of this buffer that of its table entries.
+The table is printed in a scratch buffer, and only the text that
+differs is replaced here, so that point, the mark and other markers
+in unchanged text stay in place: a redraw keeps the region and a mouse
+drag in progress.  The comparison ignores text properties, so those of
+the scratch buffer are then copied over whole."
+  (let ((overview (current-buffer))
+        ;; The state that printing reads from the buffer, such as
+        ;; `tabulated-list-format' and `agent-shell-overview--layout': all
+        ;; the local variables of either package, so that a new one needs
+        ;; no change here.  An overlay belongs to this buffer, and stays out.
+        (locals (seq-filter
+                 (lambda (local)
+                   (and (consp local)
+                        (string-match-p "\\`\\(?:tabulated-list-\\|agent-shell-overview-\\)"
+                                        (symbol-name (car local)))
+                        (not (overlayp (cdr local)))))
+                 (buffer-local-variables)))
+        (visible (mapcar #'window-buffer
+                         (window-list (when-let* ((window (agent-shell-overview--window)))
+                                        (window-frame window))
+                                      'never)))
+        ;; The changes leave the region active.
+        (deactivate-mark nil))
+    (with-temp-buffer
+      (pcase-dolist (`(,variable . ,value) locals)
+        (set (make-local-variable variable) value))
+      (let ((agent-shell-overview--numbered 0)
+            (agent-shell-overview--sectioned 'none)
+            (agent-shell-overview--visible visible))
+        (tabulated-list-print))
+      ;; Without the final newline, the buffer has no empty line for the
+      ;; window to scroll to.
+      (goto-char (point-max))
+      (when (and (bolp) (not (bobp)))
+        (delete-char -1))
+      (let ((scratch (current-buffer)))
+        (with-current-buffer overview
+          (save-restriction
+            (widen)
+            (let ((inhibit-read-only t))
+              ;; A low cost limit keeps the comparison of a table redrawn
+              ;; afresh, as by a fold, to a few milliseconds, at the price
+              ;; of a coarser difference; one that still takes longer
+              ;; falls back to replacing the whole text.
+              (if (>= emacs-major-version 31)
+                  (replace-region-contents (point-min) (point-max) scratch 0.2 100)
+                (with-suppressed-warnings ((obsolete replace-buffer-contents))
+                  (replace-buffer-contents scratch 0.2 100)))
+              ;; Both buffers hold the same text now.
+              (let ((position (point-min)))
+                (while (< position (point-max))
+                  (let ((next (next-property-change position scratch (point-max))))
+                    (set-text-properties
+                     position next (copy-sequence (text-properties-at position scratch)))
+                    (setq position next))))
+              (set-buffer-modified-p nil))))))))
+
 (defun agent-shell-overview--print ()
   "Draw the table in this buffer, keeping point on the row of the same id.
 Point goes to the header of a folded group holding the row, or stays
-on the same line when the row is gone."
-  (let* ((inhibit-read-only t)
-         (id (tabulated-list-get-id (pos-bol)))
+on the same line when the row is gone.  Point that the redraw leaves on
+the same row, or on no row as before, stays in place, unless it was at
+the end of the buffer."
+  (let* ((id (tabulated-list-get-id (pos-bol)))
          (offset (when-let* ((row (agent-shell-overview--row-start id)))
                    (- (point) row)))
          (line (line-number-at-pos))
+         (end (eobp))
          (format (agent-shell-overview--format)))
     (unless (equal format tabulated-list-format)
       (setq tabulated-list-format format)
       (when (eq agent-shell-overview--layout 'horizontal)
         (tabulated-list-init-header)))
     (setq tabulated-list-entries (agent-shell-overview--table))
-    (let ((agent-shell-overview--numbered 0)
-          (agent-shell-overview--sectioned 'none)
-          (agent-shell-overview--visible
-           (mapcar #'window-buffer
-                   (window-list (when-let* ((window (agent-shell-overview--window)))
-                                  (window-frame window))
-                                'never))))
-      (tabulated-list-print))
-    ;; Without the final newline, the buffer has no empty line for the
-    ;; window to scroll to; this is why point is restored here.
-    (goto-char (point-max))
-    (when (and (bolp) (not (bobp)))
-      (delete-char -1))
-    ;; On the same row, point keeps its offset, up to the end of the row,
-    ;; which may have lost a line; on another row, it goes to the first line.
-    (if-let* ((row (agent-shell-overview--row-start id)))
-        (goto-char (min (+ row offset)
-                        (if-let* ((next (text-property-not-all
-                                         row (point-max) 'tabulated-list-id
-                                         (get-text-property row 'tabulated-list-id))))
-                            (1- next)
-                          (point-max))))
-      (if-let* ((header (and (or (buffer-live-p id)
-                                 (agent-shell-overview--entry-p id))
-                             (let* ((project (agent-shell-overview--group id))
-                                    (grouped (agent-shell-overview--grouped-p))
-                                    (directory (and grouped (eq project 'parked)
-                                                    (agent-shell-overview--directory id)))
-                                    (sub (and directory
-                                              (cons 'parked
-                                                    (car (agent-shell-overview--location
-                                                          directory))))))
-                               ;; Without project groups, only Parked has a header.
-                               (and (or (eq project 'parked) grouped)
-                                    (cond ((member project agent-shell-overview--folded)
-                                           (agent-shell-overview--header-start project))
-                                          ((member sub agent-shell-overview--folded)
-                                           (agent-shell-overview--header-start sub))))))))
-          (goto-char header)
-        (goto-char (point-min))
-        (forward-line (1- line))
-        (when-let* ((row (agent-shell-overview--row-start
-                          (tabulated-list-get-id (pos-bol)))))
-          (goto-char row))))))
+    (agent-shell-overview--draw)
+    ;; The redraw keeps point in unchanged text, but not on a row that
+    ;; moved or went away, nor at the end of the buffer, where it follows
+    ;; the text inserted.  Then, on the same row, point keeps its offset,
+    ;; up to the end of the row, which may have lost a line; on another
+    ;; row, it goes to the first line.
+    (when (or end (not (agent-shell-overview--same-row-p id (pos-bol))))
+      (agent-shell-overview--restore-point id offset line))))
+
+(defun agent-shell-overview--restore-point (id offset line)
+  "Put point back on the row of ID, OFFSET from its start, or on LINE.
+Point goes to the header of a folded group holding the row, or to
+LINE when the row is gone, at the start of its row if it is on one."
+  (if-let* ((row (agent-shell-overview--row-start id)))
+      (goto-char (min (+ row offset)
+                      (if-let* ((next (text-property-not-all
+                                       row (point-max) 'tabulated-list-id
+                                       (get-text-property row 'tabulated-list-id))))
+                          (1- next)
+                        (point-max))))
+    (if-let* ((header (and (or (buffer-live-p id)
+                               (agent-shell-overview--entry-p id))
+                           (let* ((project (agent-shell-overview--group id))
+                                  (grouped (agent-shell-overview--grouped-p))
+                                  (directory (and grouped (eq project 'parked)
+                                                  (agent-shell-overview--directory id)))
+                                  (sub (and directory
+                                            (cons 'parked
+                                                  (car (agent-shell-overview--location
+                                                        directory))))))
+                             ;; Without project groups, only Parked has a header.
+                             (and (or (eq project 'parked) grouped)
+                                  (cond ((member project agent-shell-overview--folded)
+                                         (agent-shell-overview--header-start project))
+                                        ((member sub agent-shell-overview--folded)
+                                         (agent-shell-overview--header-start sub))))))))
+        (goto-char header)
+      (goto-char (point-min))
+      (forward-line (1- line))
+      (when-let* ((row (agent-shell-overview--row-start
+                        (tabulated-list-get-id (pos-bol)))))
+        (goto-char row)))))
 
 (defun agent-shell-overview--window ()
   "Return the side window showing the overview on any frame, or nil."
@@ -1882,17 +1948,19 @@ its first line on the same row, unless point would leave the window."
         (agent-shell-overview--print)
         (when (eq agent-shell-overview--layout 'horizontal)
           (agent-shell-overview--fit window))
-        ;; Erasing the buffer moved the window to its top: put back the
+        ;; The redraw keeps the start of the window in unchanged text,
+        ;; but not on a row that moved or went away: then put back the
         ;; line it showed first, by row, else by line number.
-        (set-window-start
-         window
-         (save-excursion
-           (if-let* ((row (agent-shell-overview--row-start id)))
-               (progn (goto-char row) (forward-line offset))
-             (goto-char (point-min))
-             (forward-line line))
-           (pos-bol))
-         t)))))
+        (unless (agent-shell-overview--same-row-p id (window-start window))
+          (set-window-start
+           window
+           (save-excursion
+             (if-let* ((row (agent-shell-overview--row-start id)))
+                 (progn (goto-char row) (forward-line offset))
+               (goto-char (point-min))
+               (forward-line line))
+             (pos-bol))
+           t))))))
 
 ;;;; Commands
 
@@ -2454,10 +2522,10 @@ runs it."
 
 (defun agent-shell-overview--show (&optional row)
   "Show the overview on `agent-shell-overview-side' of this frame, and select it.
-Its window on any frame closes first.  Point goes to buffer position
-ROW, or to the first row.  Enable tracking and polling.  The projects
-and locations of the directories are found afresh, see
-`agent-shell-overview--location'."
+Its window on any frame closes first.  Point goes to the start of the
+row at buffer position ROW, or to the first row.  Enable tracking and
+polling.  The projects and locations of the directories are found
+afresh, see `agent-shell-overview--location'."
   ;; VC keeps what it found of each directory, and project.el with it.
   (maphash (lambda (directory _)
              (vc-file-clearprops (file-name-as-directory (file-truename directory))))
@@ -2490,8 +2558,13 @@ and locations of the directories are found afresh, see
     ;; Drawn once shown, as the group headers take the width of the window.
     (agent-shell-overview-refresh)
     (agent-shell-overview--poll-start)
-    (unless row
-      (goto-char (or (agent-shell-overview--first-row) (point-min))))))
+    (goto-char (if row
+                   ;; The redraw keeps point on its row, but not at its start
+                   ;; when the layout changed the text before it.
+                   (or (agent-shell-overview--row-start
+                        (agent-shell-overview-row-at-point))
+                       (pos-bol))
+                 (or (agent-shell-overview--first-row) (point-min))))))
 
 (defun agent-shell-overview--window-here ()
   "Return the side window showing the overview on this frame, or nil."
