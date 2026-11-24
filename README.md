@@ -7,7 +7,8 @@ directory, grouped by project, with worktrees under their main project, or
 listed as one (`agent-shell-overview-group-by-project`, toggled with `G`).
 From the list, you preview a session, jump to it, interrupt, reload, restart,
 kill, mark it unread or mute it; a muted session never asks for attention and
-moves to a Parked group. The rows of the sessions shown in a window of the
+moves to a Parked group, or to the bottom of its project
+(`agent-shell-overview-parked-group`, toggled with `P`). The rows of the sessions shown in a window of the
 frame are tinted. At the bottom or top of the frame the overview is a table; on the left
 or right, a narrow list, detailed, standard or compact
 (`agent-shell-overview-compact`, cycled with `C`).
@@ -57,6 +58,7 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 | `TAB` on a group | Fold or unfold the group (`S-TAB`: all)        |
 | `S` / `f`     | Cycle the sort / the filter                       |
 | `G`           | Group by project, or list all sessions as one     |
+| `P`           | Parked sessions apart, or with the others         |
 | `C`           | Detailed, standard or compact list on the side    |
 | `u`           | Mark unread / read                                |
 | `z`           | Mute / unmute                                     |
@@ -82,6 +84,7 @@ the session.
 | `agent-shell-overview-vertical-width`   | `40`          | Width of the overview on the left or right side      |
 | `agent-shell-overview-compact`          | `nil`         | Detailed, standard or compact list on the side (`C`) |
 | `agent-shell-overview-group-by-project` | `t`           | Rows grouped by project, or one list (`G`)           |
+| `agent-shell-overview-parked-group`     | `t`           | Parked rows apart, or with their project (`P`)       |
 | `agent-shell-overview-default-sort`     | `age`         | Sort the overview starts with (`S` cycles it)        |
 | `agent-shell-overview-sorts`            | all four      | Sorts `S` cycles through: age, name, state, activity |
 | `agent-shell-overview-default-filter`   | `all`         | Filter the overview starts with (`f` cycles it)      |
@@ -195,7 +198,7 @@ them.
 - Worktrees are grouped under their main project for git only; other version
   control systems need a function on `agent-shell-overview-worktree-functions`.
 - The overview redraws only in its side window: shown in an ordinary window,
-  it doesn't follow `G`, `S` or `f` until it is back in its panel.
+  it doesn't follow `G`, `P`, `S` or `f` until it is back in its panel.
 - The session title is read from agent-shell's internal state; if that
   changes upstream, the overview falls back to the buffer name.
 

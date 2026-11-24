@@ -35,7 +35,8 @@
 ;; `agent-shell-overview-group-by-project' and `G'.  From the list, a
 ;; session can be previewed, jumped to, interrupted, reloaded,
 ;; restarted, killed, marked unread or muted.  A muted session never
-;; asks for attention and is listed in a Parked group of its own.
+;; asks for attention and is listed in a Parked group of its own, or
+;; with the others, see `agent-shell-overview-parked-group' and `P'.
 ;;
 ;; At the bottom or top of the frame, the overview is a table; on the
 ;; left or right, a narrow list where each session takes several lines.
@@ -308,6 +309,17 @@ directories in full; the Parked group stays apart.  This is the
 grouping until `agent-shell-overview-toggle-grouping' changes it."
   :type 'boolean)
 
+(defcustom agent-shell-overview-parked-group t
+  "Non-nil to list the parked rows of the overview in a Parked group.
+A parked row is a muted shell, or an entry in the `parked' group or
+without a directory, see `agent-shell-overview-entry-functions'; it
+never asks for attention.  When nil, a parked row with a directory is
+listed after the other rows of its project group, or of the one list
+when the overview does not group by project, and the Parked group holds
+only the rows without a directory.  This is the setting until
+`agent-shell-overview-toggle-parked-group' changes it."
+  :type 'boolean)
+
 (defcustom agent-shell-overview-poll-interval 1
   "Seconds between two polls of the states of the agent shells.
 Polling covers what emits no event, and redraws the overview while it is
@@ -338,8 +350,9 @@ plists, the entries, with these keys:
 - `:state': its state, a key of `agent-shell-overview-states'.
 - `:time': the time of its last activity, a Lisp timestamp, or nil.
 - `:directory': its directory, which gives its project group.
-- `:group': `parked' to list it in the Parked group, as is an entry
-  without a directory; otherwise nil.
+- `:group': `parked' to park it, as is an entry without a directory:
+  it never asks for attention, and is listed in the Parked group, see
+  `agent-shell-overview-parked-group'; otherwise nil.
 - `:goto': a function called with the entry to go to it, from the most
   recently used ordinary window, which is selected.  RET and a click
   call it, and the overview is redrawn after it.
@@ -452,8 +465,9 @@ overview shows it while the last activity of the shell is unknown, see
 
 (defvar-local agent-shell-overview-muted nil
   "Non-nil when this agent shell is muted: it never asks for attention.
-The overview lists it in its Parked group.  See
-`agent-shell-overview-toggle-mute'.")
+The overview lists it in its Parked group, see
+`agent-shell-overview-parked-group'.  `agent-shell-overview-toggle-mute'
+sets it.")
 
 (defvar-local agent-shell-overview--subscriptions nil
   "The event subscriptions of this agent shell, see `agent-shell-subscribe-to'.")
@@ -473,6 +487,11 @@ one, is `agent-shell-overview-default-sort'.")
 (defvar agent-shell-overview--grouping nil
   "The current grouping of the overview: `project', `none', or nil.
 Nil is the one of `agent-shell-overview-group-by-project'.")
+
+(defvar agent-shell-overview--parked-grouping nil
+  "Where the overview lists the parked rows: `apart', `inline', or nil.
+`apart' is in the Parked group, and `inline' with the other rows.  Nil
+is the one of `agent-shell-overview-parked-group'.")
 
 (defvar agent-shell-overview--compact nil
   "The mode of the vertical layout: `detailed', `standard' or `compact'.
@@ -777,13 +796,24 @@ A shell buffer is its own key, an entry has its `:id'."
         id))
 
 (defun agent-shell-overview--parked-p (id)
-  "Return non-nil if row ID belongs to the Parked group.
+  "Return non-nil if row ID is parked: it never asks for attention.
 It is a muted shell, or an entry whose `:group' is `parked' or that has
-no directory."
+no directory.  See `agent-shell-overview--in-parked-group-p' for where
+it is listed."
   (if (agent-shell-overview--entry-p id)
       (or (eq (plist-get id :group) 'parked)
           (not (plist-get id :directory)))
     (agent-shell-overview-muted-p id)))
+
+(defun agent-shell-overview--in-parked-group-p (id)
+  "Return non-nil if row ID is listed in the Parked group.
+It is a parked row, see `agent-shell-overview--parked-p', when the
+overview has its Parked group, see
+`agent-shell-overview--parked-group-p', and otherwise a parked row
+without a directory."
+  (and (agent-shell-overview--parked-p id)
+       (or (agent-shell-overview--parked-group-p)
+           (not (agent-shell-overview--directory id)))))
 
 (defun agent-shell-overview--attention-p (row)
   "Return non-nil if ROW, a (STATE . ID) pair, asks for attention.
@@ -995,6 +1025,14 @@ See `agent-shell-overview-toggle-grouping'."
     ('none nil)
     (_ agent-shell-overview-group-by-project)))
 
+(defun agent-shell-overview--parked-group-p ()
+  "Return non-nil if the overview lists the parked rows in the Parked group.
+See `agent-shell-overview-toggle-parked-group'."
+  (pcase agent-shell-overview--parked-grouping
+    ('apart t)
+    ('inline nil)
+    (_ agent-shell-overview-parked-group)))
+
 (defun agent-shell-overview--vertical-mode ()
   "Return the mode of the vertical layout: `detailed', `standard' or `compact'.
 See `agent-shell-overview-compact' and
@@ -1008,9 +1046,9 @@ See `agent-shell-overview-compact' and
 (defun agent-shell-overview--group (id)
   "Return the key of the overview group of row ID.
 It is `parked' for a row of the Parked group, see
-`agent-shell-overview--parked-p', and otherwise the project root of its
-directory, see `agent-shell-overview--location'."
-  (if (agent-shell-overview--parked-p id)
+`agent-shell-overview--in-parked-group-p', and otherwise the project
+root of its directory, see `agent-shell-overview--location'."
+  (if (agent-shell-overview--in-parked-group-p id)
       'parked
     (car (agent-shell-overview--location (agent-shell-overview--directory id)))))
 
@@ -1215,19 +1253,24 @@ vertical layout, and that of the selected window in the horizontal one."
   "<mouse-1>" #'agent-shell-overview-cycle-sort
   "<mouse-2>" #'agent-shell-overview-cycle-sort)
 
-(defun agent-shell-overview--folded-state (parked rows)
+(defun agent-shell-overview--folded-state (rows)
   "Return the most urgent attention state or `busy' among ROWS, or nil.
-ROWS are the (STATE . ID) rows of a folded group, the Parked group if
-PARKED is non-nil."
-  (seq-find (lambda (state)
-              (and (assq state rows)
-                   (or (eq state 'busy)
-                       (and (memq state agent-shell-overview-attention-states)
-                            ;; Muting hides only the states in which a shell
+ROWS are the (STATE . ID) rows of a folded group.  A parked row, see
+`agent-shell-overview--parked-p', counts neither as `blocked' nor as
+`finished'."
+  (let ((states (seq-keep (lambda (row)
+                            ;; Parking hides only the states in which a shell
                             ;; waits for the user; others, such as a crash an
-                            ;; extension adds, still show on the Parked header.
-                            (not (and parked (memq state '(blocked finished))))))))
-            (mapcar #'car agent-shell-overview-states)))
+                            ;; extension adds, still show on the header.
+                            (unless (and (memq (car row) '(blocked finished))
+                                         (agent-shell-overview--parked-p (cdr row)))
+                              (car row)))
+                          rows)))
+    (seq-find (lambda (state)
+                (and (memq state states)
+                     (or (eq state 'busy)
+                         (memq state agent-shell-overview-attention-states))))
+              (mapcar #'car agent-shell-overview-states))))
 
 (defun agent-shell-overview--group-header (project rows &optional folded)
   "Return the table entry of the header line of group PROJECT.
@@ -1251,8 +1294,7 @@ right edge."
                                                (t 'agent-shell-overview-project)))
                        (propertize (format " %d" (length rows)) 'face dim)
                        (when folded
-                         (when-let* ((state (agent-shell-overview--folded-state
-                                             parked rows)))
+                         (when-let* ((state (agent-shell-overview--folded-state rows)))
                            (pcase-let ((`(,glyph ,_ ,face)
                                         (agent-shell-overview--state-spec state)))
                              (concat " " (propertize glyph 'face face)))))))
@@ -1280,9 +1322,10 @@ right edge."
        'agent-shell-overview-group project
        'keymap agent-shell-overview-group-map
        'mouse-face 'highlight
-       'help-echo (if (eq project 'parked)
-                      "Muted sessions, which never ask for attention, and other parked rows"
-                    path))
+       'help-echo (cond ((not (eq project 'parked)) path)
+                        ((agent-shell-overview--parked-group-p)
+                         "Muted sessions, which never ask for attention, and other parked rows")
+                        (t "Parked rows without a directory, which never ask for attention")))
       (propertize "\n" 'keymap agent-shell-overview-group-map)))))
 
 (defun agent-shell-overview--warn-default (option message &rest args)
@@ -1438,10 +1481,10 @@ without a directory come first, without one."
 (defun agent-shell-overview--table ()
   "Return the table entries: the rows the current filter selects, by group.
 The groups and their rows follow the current sort, the Parked group
-last, after a summary line, see `agent-shell-overview--summary'.  When
-the overview does not group by project, the rows out of the Parked
-group are one list without a header, see
-`agent-shell-overview--grouped-p'."
+last, see `agent-shell-overview--in-parked-group-p', after a summary
+line, see `agent-shell-overview--summary'.  When the overview does not
+group by project, the rows out of the Parked group are one list without
+a header, see `agent-shell-overview--grouped-p'."
   (let* ((ids (append (agent-shell-overview-shells)
                       (agent-shell-overview--entries)))
          (grouped (agent-shell-overview--grouped-p))
@@ -1449,7 +1492,8 @@ group are one list without a header, see
                   (let ((table (make-hash-table :test #'eq)))
                     (seq-do-indexed (lambda (id index) (puthash id index table)) ids)
                     table)))
-         (split (seq-group-by (lambda (row) (and (agent-shell-overview--parked-p (cdr row)) t))
+         (split (seq-group-by (lambda (row)
+                                (and (agent-shell-overview--in-parked-group-p (cdr row)) t))
                               (mapcar #'agent-shell-overview--row ids)))
          (others (cdr (assq nil split)))
          ;; The sort key of each row, computed once.
@@ -1458,13 +1502,17 @@ group are one list without a header, see
                   (with-memoization (gethash row keys)
                     (agent-shell-overview--sort-key row)))))
          (parked (agent-shell-overview--select (cdr (assq t split)) key))
-         (flat (unless grouped (agent-shell-overview--select others key)))
+         ;; Out of the Parked group, the parked rows come after the others.
+         (parked-last (lambda (row)
+                        (list (if (agent-shell-overview--parked-p (cdr row)) 1 0)
+                              (funcall key row))))
+         (flat (unless grouped (agent-shell-overview--select others parked-last)))
          (groups (when grouped
                    (seq-filter
                     #'cdr
                     (mapcar (lambda (group)
                               (cons (car group)
-                                    (agent-shell-overview--select (cdr group) key)))
+                                    (agent-shell-overview--select (cdr group) parked-last)))
                             (seq-group-by (lambda (row) (agent-shell-overview--group (cdr row)))
                                           others)))))
          (lines (append
@@ -1479,7 +1527,8 @@ group are one list without a header, see
                          (list (if (eq (agent-shell-overview--current-sort) 'name)
                                    (downcase (file-name-nondirectory
                                               (directory-file-name (car group))))
-                                 ;; The first row has the smallest key of its group.
+                                 ;; The first row, unparked if the group has one,
+                                 ;; has the smallest key of its rows of that kind.
                                  (funcall key (cadr group)))
                                (seq-min (mapcar (lambda (row) (gethash (cdr row) order))
                                                 (cdr group)))))
@@ -1487,13 +1536,15 @@ group are one list without a header, see
                    (mapcar #'agent-shell-overview--row-entry flat))
                  (and parked
                       (agent-shell-overview--parked-entries parked grouped))))
-         (total (+ (length flat)
-                   (seq-reduce (lambda (sum group) (+ sum (length (cdr group)))) groups 0)
-                   (length parked))))
+         (listed (append flat (mapcan (lambda (group) (copy-sequence (cdr group))) groups)
+                         parked))
+         (total (length listed)))
     (if (or lines (not (eq (nth 2 (agent-shell-overview--current-filter)) t)))
         (cons (agent-shell-overview--line
-               (agent-shell-overview--summary total (length parked)
-                                              (- (length ids) total)))
+               (agent-shell-overview--summary
+                total
+                (seq-count (lambda (row) (agent-shell-overview--parked-p (cdr row))) listed)
+                (- (length ids) total)))
               lines)
       lines)))
 
@@ -1578,7 +1629,7 @@ of its detail and idle time."
                ;; column short of the edge, as the parent directory of the
                ;; header does.
                (nested (and (agent-shell-overview--grouped-p)
-                            (agent-shell-overview--parked-p id)
+                            (agent-shell-overview--in-parked-group-p id)
                             (agent-shell-overview--directory id)
                             t))
                (indent (if nested "       " "     "))
@@ -2037,6 +2088,37 @@ Parked group, it stays there."
                      (point)))))
   (message "Grouping: %s" (if (agent-shell-overview--grouped-p) "by project" "none")))
 
+(defun agent-shell-overview-toggle-parked-group ()
+  "List the parked rows of the overview in the Parked group, or with the others.
+The setting lasts for the session, see
+`agent-shell-overview-parked-group'.  Point stays on its row.  On a
+group header still listed, it stays there; otherwise, it goes to the
+header of the rows of that project, or their first row, or the first
+row when none is listed."
+  (interactive)
+  (let ((header (and (not (agent-shell-overview-row-at-point))
+                     (get-text-property (pos-bol) 'agent-shell-overview-group))))
+    (setq agent-shell-overview--parked-grouping
+          (if (agent-shell-overview--parked-group-p) 'inline 'apart))
+    (agent-shell-overview-refresh)
+    (when header
+      ;; The header (parked . ROOT) is that of the project ROOT in the Parked group.
+      (let ((project (if (consp header) (cdr header) header)))
+        (goto-char (or (agent-shell-overview--header-start header)
+                       (and (stringp project)
+                            (or (agent-shell-overview--header-start project)
+                                (agent-shell-overview--header-start
+                                 (cons 'parked project))))
+                       (save-excursion
+                         (goto-char (point-min))
+                         (agent-shell-overview--find-row
+                          1 (lambda (id) (equal (agent-shell-overview--group id) project))))
+                       (agent-shell-overview--first-row)
+                       (point))))))
+  (message "Parked rows: %s" (if (agent-shell-overview--parked-group-p)
+                                 "in the Parked group"
+                               "with the others")))
+
 (defun agent-shell-overview-cycle-compact ()
   "Switch the overview to the next mode: detailed, standard, compact.
 This applies on the left or right side; see
@@ -2384,7 +2466,8 @@ selected.  A shell in any other state is left as it is."
 (defun agent-shell-overview-toggle-mute (&optional shell)
   "Mute or unmute agent SHELL.
 A muted shell keeps running but never asks for attention, and the
-overview lists it in its Parked group.  Interactively, SHELL is the
+overview lists it in its Parked group, see
+`agent-shell-overview-parked-group'.  Interactively, SHELL is the
 shell of the row at point in the overview, and point goes to the row
 that followed it, or else the one that preceded it, so that repeating
 the command goes on down the list; elsewhere, it is the current agent
@@ -2414,6 +2497,7 @@ Each item shows the key of its command in the overview."
     ["New shell" agent-shell-overview-new]
     ["New shell in project" agent-shell-overview-new-in-project]
     ["Group by project / list as one" agent-shell-overview-toggle-grouping]
+    ["Parked rows apart / with the others" agent-shell-overview-toggle-parked-group]
     ["Detailed, standard or compact list" agent-shell-overview-cycle-compact]
     ["Move to the next side" agent-shell-overview-cycle-side]
     ["Toggle logging" agent-shell-toggle-logging]))
@@ -2478,6 +2562,7 @@ A command added here finds its row with
   "t" #'agent-shell-overview-view-traffic
   "l" #'agent-shell-toggle-logging
   "G" #'agent-shell-overview-toggle-grouping
+  "P" #'agent-shell-overview-toggle-parked-group
   "C" #'agent-shell-overview-cycle-compact
   ;; The column widths come from `agent-shell-overview-columns' at each
   ;; redraw, so the width commands of `tabulated-list-mode' cannot work.
