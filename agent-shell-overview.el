@@ -38,6 +38,15 @@
 ;; asks for attention and is listed in a Parked group of its own, or
 ;; with the others, see `agent-shell-overview-parked-group' and `P'.
 ;;
+;; A session can be given a topic with `T', see
+;; `agent-shell-overview-topic'.  Within its project group, the sessions
+;; of a topic are listed under a foldable header of their own, after
+;; those without a topic, its parked sessions last.  A session in the
+;; Parked group, or any session when the overview does not group by
+;; project, shows its topic after its location instead.  The package does not save the topics: a
+;; configuration can, with `agent-shell-overview-topic-functions', as
+;; it can the mute state.
+;;
 ;; At the bottom or top of the frame, the overview is a table; on the
 ;; left or right, a narrow list where each session takes several lines.
 ;; `agent-shell-overview-side' is the side it opens on, and `w' in the
@@ -74,6 +83,8 @@
 ;;   before the overview is redrawn.
 ;; - `agent-shell-overview-mute-functions' runs after a shell is muted or
 ;;   unmuted, for instance to save that state.
+;; - `agent-shell-overview-topic-functions' runs after the topic of a
+;;   shell changes, for instance to save it.
 ;; - `agent-shell-overview-worktree-functions' tells the main project of
 ;;   a worktree, for git by default.  The projects themselves come from
 ;;   project.el, so `project-find-functions' and its markers apply.
@@ -161,6 +172,10 @@ It goes under the faces of the cells, to the edge of the window.")
 
 (defface agent-shell-overview-parked '((t :inherit bold))
   "Face of the name of the Parked group in the overview.")
+
+(defface agent-shell-overview-topic '((t :inherit font-lock-type-face))
+  "Face of the topic of a session in the overview.
+See `agent-shell-overview-topic'.")
 
 (defcustom agent-shell-overview-side 'bottom
   "The side of the frame on which `agent-shell-overview' opens.
@@ -353,6 +368,7 @@ plists, the entries, with these keys:
 - `:group': `parked' to park it, as is an entry without a directory:
   it never asks for attention, and is listed in the Parked group, see
   `agent-shell-overview-parked-group'; otherwise nil.
+- `:topic': its topic, a string, or nil; see `agent-shell-overview-topic'.
 - `:goto': a function called with the entry to go to it, from the most
   recently used ordinary window, which is selected.  RET and a click
   call it, and the overview is redrawn after it.
@@ -438,6 +454,15 @@ state to the new shell.  An error in a function is shown as a message,
 and the next functions still run."
   :type 'hook)
 
+(defcustom agent-shell-overview-topic-functions nil
+  "Abnormal hook run after the topic of an agent shell changes.
+Each function is called with the shell buffer current and as its
+argument; its topic is now `agent-shell-overview-topic'.  It also runs
+when `agent-shell-overview-reload-shell' carries the topic to the new
+shell.  An error in a function is shown as a message, and the next
+functions still run."
+  :type 'hook)
+
 ;;;; Internal state
 
 (defconst agent-shell-overview--buffer "*Agent Shells*"
@@ -468,6 +493,15 @@ overview shows it while the last activity of the shell is unknown, see
 The overview lists it in its Parked group, see
 `agent-shell-overview-parked-group'.  `agent-shell-overview-toggle-mute'
 sets it.")
+
+(defvar-local agent-shell-overview-topic nil
+  "The topic of this agent shell, a string, or nil.
+Within its project group, the overview lists the shells of a topic
+under a header of their own, which folds them, after the shells without
+a topic, its parked shells last; a shell in the Parked group, or any
+shell when the overview does not group by project, shows its topic after
+its location instead.  See
+`agent-shell-overview-set-topic', which sets it.")
 
 (defvar-local agent-shell-overview--subscriptions nil
   "The event subscriptions of this agent shell, see `agent-shell-subscribe-to'.")
@@ -519,8 +553,10 @@ It is nil outside of a drawing.  See `agent-shell-overview-goto-number'.")
 (defvar agent-shell-overview--folded nil
   "The groups the overview folds to their header line.
 Each is a project root, `parked' for the Parked group, see
-`agent-shell-overview--group', or (parked . ROOT) for the project ROOT
-in the Parked group, see `agent-shell-overview--parked-entries'.  See
+`agent-shell-overview--group', (parked . ROOT) for the project ROOT in
+the Parked group, see `agent-shell-overview--parked-entries', or (topic
+ROOT . NAME) for the topic NAME in the group of the project ROOT, see
+`agent-shell-overview--topic-group'.  See
 `agent-shell-overview-toggle-fold'.")
 
 (defvar-local agent-shell-overview--layout 'horizontal
@@ -764,17 +800,32 @@ Run `agent-shell-overview-mute-functions' in SHELL."
     (message "%s %s" (if muted "Muted" "Unmuted") (buffer-name shell)))
   (agent-shell-overview--tick))
 
+(defun agent-shell-overview--set-topic (shell topic)
+  "Set the topic of agent SHELL to TOPIC, a string or nil.
+Run `agent-shell-overview-topic-functions' in SHELL."
+  (with-current-buffer shell
+    (setq agent-shell-overview-topic topic)
+    (run-hook-wrapped 'agent-shell-overview-topic-functions
+                      (lambda (function)
+                        (with-demoted-errors "agent-shell-overview-topic-functions: %S"
+                          (funcall function shell))
+                        nil))))
+
 (defun agent-shell-overview-reload-shell (shell)
   "Restart the agent of SHELL and resume its session, see `agent-shell-reload'.
-The new shell buffer takes the name of SHELL, and stays muted if SHELL
-was, see `agent-shell-overview-muted'."
+The new shell buffer takes the name of SHELL, stays muted if SHELL was,
+see `agent-shell-overview-muted', and keeps its topic, see
+`agent-shell-overview-topic'."
   (let ((name (buffer-name shell))
-        (muted (buffer-local-value 'agent-shell-overview-muted shell)))
+        (muted (buffer-local-value 'agent-shell-overview-muted shell))
+        (topic (buffer-local-value 'agent-shell-overview-topic shell)))
     (with-current-buffer shell
       (agent-shell-reload))
-    (when-let* ((muted)
-                (buffer (get-buffer name)))
-      (agent-shell-overview--set-muted buffer t))))
+    (when-let* ((buffer (get-buffer name)))
+      (when muted
+        (agent-shell-overview--set-muted buffer t))
+      (when topic
+        (agent-shell-overview--set-topic buffer topic)))))
 
 ;;;; Rows
 
@@ -814,6 +865,31 @@ without a directory."
   (and (agent-shell-overview--parked-p id)
        (or (agent-shell-overview--parked-group-p)
            (not (agent-shell-overview--directory id)))))
+
+(defun agent-shell-overview--topic (id)
+  "Return the topic of row ID, a non-blank string, or nil.
+That of a shell is `agent-shell-overview-topic', and that of an entry
+its `:topic', see `agent-shell-overview-entry-functions'."
+  (let ((topic (if (agent-shell-overview--entry-p id)
+                   (plist-get id :topic)
+                 (and (buffer-live-p id)
+                      (buffer-local-value 'agent-shell-overview-topic id)))))
+    (and (stringp topic)
+         (not (string-blank-p topic))
+         (string-trim topic))))
+
+(defun agent-shell-overview--topic-group (id)
+  "Return the key of the topic sub-group of row ID, or nil.
+It is (topic ROOT . NAME) for a row with the topic NAME, see
+`agent-shell-overview--topic', in the group of the project ROOT, when
+the overview groups by project.  A row of the Parked group, see
+`agent-shell-overview--in-parked-group-p', is in none."
+  (when-let* (((agent-shell-overview--grouped-p))
+              ((not (agent-shell-overview--in-parked-group-p id)))
+              (topic (agent-shell-overview--topic id))
+              (project (agent-shell-overview--group id))
+              ((stringp project)))
+    (cons 'topic (cons project topic))))
 
 (defun agent-shell-overview--attention-p (row)
   "Return non-nil if ROW, a (STATE . ID) pair, asks for attention.
@@ -1114,14 +1190,24 @@ blank when there is no last activity, see
 
 (defun agent-shell-overview-column-where (id _state)
   "Return the cell of the location of row ID, see `agent-shell-overview--where'.
-At the bottom or top of the frame, the detail of the row follows it, see
+The topic of a row out of a topic sub-group follows it, after a dot,
+see `agent-shell-overview--topic-group'.  At the bottom or top of the
+frame, the detail of the row follows them, see
 `agent-shell-overview-detail-functions'; on the left or right side, the
 row shows its detail itself."
-  (let ((where (propertize (agent-shell-overview--where id)
-                           'face 'agent-shell-overview-location))
-        (detail (if (eq agent-shell-overview--layout 'vertical)
-                    ""
-                  (agent-shell-overview--detail id))))
+  (let* ((where (propertize (agent-shell-overview--where id)
+                            'face 'agent-shell-overview-location))
+         (topic (and (not (agent-shell-overview--topic-group id))
+                     (agent-shell-overview--topic id)))
+         (where (cond ((not topic) where)
+                      ((string-empty-p where)
+                       (propertize topic 'face 'agent-shell-overview-topic))
+                      (t (concat where
+                                 (propertize " · " 'face 'agent-shell-overview-dim)
+                                 (propertize topic 'face 'agent-shell-overview-topic)))))
+         (detail (if (eq agent-shell-overview--layout 'vertical)
+                     ""
+                   (agent-shell-overview--detail id))))
     (cond ((string-empty-p detail) where)
           ((string-empty-p where) detail)
           (t (concat where " " detail)))))
@@ -1274,22 +1360,26 @@ ROWS are the (STATE . ID) rows of a folded group.  A parked row, see
 
 (defun agent-shell-overview--group-header (project rows &optional folded)
   "Return the table entry of the header line of group PROJECT.
-PROJECT is a project root, `parked', or (parked . ROOT) for the project
-ROOT in the Parked group, whose header is indented under it, without
-the parent directory.  It shows a fold marker, the name, the number of
-ROWS, the glyph of a FOLDED group, and the parent directory against the
-right edge."
+PROJECT is a project root, `parked', (parked . ROOT) for the project
+ROOT in the Parked group, or (topic ROOT . NAME) for the topic NAME in
+the group of the project ROOT; the header of either of the last two is
+indented under that of its group, without the parent directory.  It
+shows a fold marker, the name, the number of ROWS, the glyph of a
+FOLDED group, and the parent directory against the right edge."
   (let* ((width (agent-shell-overview--table-width))
          (dim 'agent-shell-overview-dim)
          (sub (consp project))
+         (topic (eq (car-safe project) 'topic))
          (parked (or sub (eq project 'parked)))
-         (path (cond (sub (abbreviate-file-name (directory-file-name (cdr project))))
+         (path (cond (topic (abbreviate-file-name (directory-file-name (cadr project))))
+                     (sub (abbreviate-file-name (directory-file-name (cdr project))))
                      (parked "Parked")
                      (t (abbreviate-file-name (directory-file-name project)))))
          (left (concat (propertize (concat (if sub "   " " ") (if folded "⏵ " "⏷ "))
                                    'face dim)
-                       (propertize (file-name-nondirectory path)
-                                   'face (cond (sub 'agent-shell-overview-location)
+                       (propertize (if topic (cddr project) (file-name-nondirectory path))
+                                   'face (cond (topic 'agent-shell-overview-topic)
+                                               (sub 'agent-shell-overview-location)
                                                (parked 'agent-shell-overview-parked)
                                                (t 'agent-shell-overview-project)))
                        (propertize (format " %d" (length rows)) 'face dim)
@@ -1322,7 +1412,8 @@ right edge."
        'agent-shell-overview-group project
        'keymap agent-shell-overview-group-map
        'mouse-face 'highlight
-       'help-echo (cond ((not (eq project 'parked)) path)
+       'help-echo (cond (topic (format "Topic %s in %s" (cddr project) path))
+                        ((not (eq project 'parked)) path)
                         ((agent-shell-overview--parked-group-p)
                          "Muted sessions, which never ask for attention, and other parked rows")
                         (t "Parked rows without a directory, which never ask for attention")))
@@ -1422,11 +1513,40 @@ ROWS are (STATE . ID) pairs, and KEY gives the sort key of a row, see
   "Return the table entries of GROUP, a (PROJECT . ROWS) pair.
 They are its header line, see `agent-shell-overview--group-header',
 followed by the entries of its (STATE . ID) ROWS unless PROJECT is in
-`agent-shell-overview--folded'."
+`agent-shell-overview--folded'.  In the group of a project, the rows of
+a topic are in a sub-group, see `agent-shell-overview--topic-entries'."
   (let ((folded (member (car group) agent-shell-overview--folded)))
     (cons (agent-shell-overview--group-header (car group) (cdr group) folded)
-          (unless folded
-            (mapcar #'agent-shell-overview--row-entry (cdr group))))))
+          (cond (folded nil)
+                ((stringp (car group))
+                 (agent-shell-overview--topic-entries (cdr group)))
+                (t (mapcar #'agent-shell-overview--row-entry (cdr group)))))))
+
+;; In the horizontal layout, a row under a sub-header is not indented, so
+;; the rows that are in none come before the first one.
+(defun agent-shell-overview--topic-entries (rows)
+  "Return the table entries of the (STATE . ID) ROWS of a project group.
+The rows in no topic sub-group come first, see
+`agent-shell-overview--topic-group', in the order of ROWS, which puts
+the parked ones last, as it does in each topic; then the sub-group of
+each topic, see
+`agent-shell-overview--group-entries', by name with the name sort and
+otherwise in the order of their first row."
+  (let (plain topics)
+    (dolist (row rows)
+      (if-let* ((topic (agent-shell-overview--topic-group (cdr row))))
+          (if-let* ((group (assoc topic topics)))
+              (push row (cdr group))
+            (push (list topic row) topics))
+        (push row plain)))
+    (setq topics (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
+                         (nreverse topics)))
+    (when (eq (agent-shell-overview--current-sort) 'name)
+      (setq topics (agent-shell-overview--sort-by
+                    (lambda (group) (downcase (cddar group)))
+                    topics)))
+    (append (mapcar #'agent-shell-overview--row-entry (nreverse plain))
+            (mapcan #'agent-shell-overview--group-entries topics))))
 
 ;; A parked row in a project goes under a header with its name, so that its
 ;; location is relative to it, as in a project group.
@@ -1624,14 +1744,15 @@ of its detail and idle time."
                (detail (agent-shell-overview--detail id))
                ;; The number sits under the fold marker of the group header, the
                ;; glyph under the project name, and the rest under the title;
-               ;; under a project of the Parked group, the glyph and the rest
-               ;; are 2 columns further, under its name.  The lines stop one
-               ;; column short of the edge, as the parent directory of the
-               ;; header does.
-               (nested (and (agent-shell-overview--grouped-p)
-                            (agent-shell-overview--in-parked-group-p id)
-                            (agent-shell-overview--directory id)
-                            t))
+               ;; under a project of the Parked group or a topic, the glyph
+               ;; and the rest are 2 columns further, under its name.  The
+               ;; lines stop one column short of the edge, as the parent
+               ;; directory of the header does.
+               (nested (or (and (agent-shell-overview--grouped-p)
+                                (agent-shell-overview--in-parked-group-p id)
+                                (agent-shell-overview--directory id)
+                                t)
+                           (and (agent-shell-overview--topic-group id) t)))
                (indent (if nested "       " "     "))
                (width (- agent-shell-overview-vertical-width (length indent) 2))
                (start (point)))
@@ -1652,9 +1773,12 @@ of its detail and idle time."
                             (if (or (string-empty-p where)
                                     (< room (+ (string-width mark) 2)))
                                 ""
-                              (propertize (concat mark (agent-shell-overview--truncate-left
-                                                        where (- room (string-width mark))))
-                                          'face 'agent-shell-overview-location)))
+                              ;; The location face goes under that of a topic.
+                              (let ((text (concat mark (agent-shell-overview--truncate-left
+                                                        where (- room (string-width mark))))))
+                                (add-face-text-property
+                                 0 (length text) 'agent-shell-overview-location t text)
+                                text)))
                     (unless (string-empty-p detail)
                       (insert (agent-shell-overview--align
                                (max 1 (- width (- (current-column) (length indent))
@@ -1953,10 +2077,11 @@ LINE when the row is gone, at the start of its row if it is on one."
                                   (grouped (agent-shell-overview--grouped-p))
                                   (directory (and grouped (eq project 'parked)
                                                   (agent-shell-overview--directory id)))
-                                  (sub (and directory
-                                            (cons 'parked
-                                                  (car (agent-shell-overview--location
-                                                        directory))))))
+                                  (sub (if directory
+                                           (cons 'parked
+                                                 (car (agent-shell-overview--location
+                                                       directory)))
+                                         (agent-shell-overview--topic-group id))))
                              ;; Without project groups, only Parked has a header.
                              (and (or (eq project 'parked) grouped)
                                   (cond ((member project agent-shell-overview--folded)
@@ -2069,9 +2194,9 @@ is no row."
   "Group the rows of the overview by project, or list them as one.
 The grouping lasts for the session, see
 `agent-shell-overview-group-by-project'.  Point stays on its row.  On
-the header of a project, it goes to the first row of that project in
-the list, or the first row when none is listed; on the header of the
-Parked group, it stays there."
+the header of a project or a topic, it goes to the first row of that
+project or topic in the list, or the first row when none is listed; on
+the header of the Parked group, it stays there."
   (interactive)
   (let ((header (and (not (agent-shell-overview-row-at-point))
                      (get-text-property (pos-bol) 'agent-shell-overview-group))))
@@ -2083,7 +2208,12 @@ Parked group, it stays there."
                      (save-excursion
                        (goto-char (point-min))
                        (agent-shell-overview--find-row
-                        1 (lambda (id) (equal (agent-shell-overview--group id) header))))
+                        1 (lambda (id)
+                            (pcase header
+                              (`(topic ,project . ,topic)
+                               (and (equal (agent-shell-overview--group id) project)
+                                    (equal (agent-shell-overview--topic id) topic)))
+                              (_ (equal (agent-shell-overview--group id) header))))))
                      (agent-shell-overview--first-row)
                      (point)))))
   (message "Grouping: %s" (if (agent-shell-overview--grouped-p) "by project" "none")))
@@ -2102,8 +2232,12 @@ row when none is listed."
           (if (agent-shell-overview--parked-group-p) 'inline 'apart))
     (agent-shell-overview-refresh)
     (when header
-      ;; The header (parked . ROOT) is that of the project ROOT in the Parked group.
-      (let ((project (if (consp header) (cdr header) header)))
+      ;; The header (parked . ROOT) is that of the project ROOT in the Parked
+      ;; group, and (topic ROOT . NAME) that of a topic in its group.
+      (let ((project (pcase header
+                       (`(topic ,root . ,_) root)
+                       (`(parked . ,root) root)
+                       (_ header))))
         (goto-char (or (agent-shell-overview--header-start header)
                        (and (stringp project)
                             (or (agent-shell-overview--header-start project)
@@ -2479,6 +2613,49 @@ shell."
          (lambda () (agent-shell-overview--toggle-mute shell))))
     (agent-shell-overview--toggle-mute (or shell (current-buffer)))))
 
+(defun agent-shell-overview--project-topics (shell)
+  "Return the topics of the live agent shells in the project of SHELL.
+The project is that of its directory, see `agent-shell-overview--location'."
+  (when-let* ((directory (agent-shell-overview--directory shell)))
+    (let ((project (car (agent-shell-overview--location directory))))
+      (delete-dups
+       (seq-keep (lambda (other)
+                   (and (when-let* ((directory (agent-shell-overview--directory other)))
+                          (equal (car (agent-shell-overview--location directory)) project))
+                        (agent-shell-overview--topic other)))
+                 (agent-shell-overview-shells))))))
+
+;;;###autoload
+(defun agent-shell-overview-set-topic (shell topic)
+  "Set the topic of agent SHELL to TOPIC, a string, and redraw the overview.
+TOPIC is trimmed, and a blank one clears the topic of SHELL.  See
+`agent-shell-overview-topic' and `agent-shell-overview-topic-functions'.
+Interactively, SHELL is the shell of the row at point in the overview,
+and elsewhere the current agent shell; TOPIC is read with completion on
+the topics of the shells of its project, starting from its current
+topic."
+  (interactive
+   (let ((shell (if (derived-mode-p 'agent-shell-overview-mode)
+                    (agent-shell-overview--shell)
+                  (current-buffer))))
+     (unless (and (buffer-live-p shell)
+                  (with-current-buffer shell (derived-mode-p 'agent-shell-mode)))
+       (user-error "Not an agent shell"))
+     (list shell
+           (completing-read (format "Topic of %s (empty to clear): " (buffer-name shell))
+                            (agent-shell-overview--project-topics shell)
+                            nil nil (agent-shell-overview--topic shell)))))
+  (unless (and (buffer-live-p shell)
+               (with-current-buffer shell (derived-mode-p 'agent-shell-mode)))
+    (user-error "Not an agent shell"))
+  (let ((topic (and topic (not (string-blank-p topic)) (string-trim topic))))
+    (unless (equal topic (buffer-local-value 'agent-shell-overview-topic shell))
+      (agent-shell-overview--set-topic shell topic))
+    (if topic
+        (message "Topic of %s: %s" (buffer-name shell) topic)
+      (message "No topic for %s" (buffer-name shell))))
+  (agent-shell-overview-refresh))
+
 (easy-menu-define agent-shell-overview-menu nil
   "The popup menu of a row of the overview.
 Each item shows the key of its command in the overview."
@@ -2487,6 +2664,7 @@ Each item shows the key of its command in the overview."
     ["Interrupt" agent-shell-overview-interrupt]
     ["Mark unread / read" agent-shell-overview-toggle-unread]
     ["Mute / unmute" agent-shell-overview-toggle-mute]
+    ["Set topic" agent-shell-overview-set-topic]
     ["Set mode" agent-shell-overview-set-mode]
     ["Set model" agent-shell-overview-set-model]
     ["View traffic" agent-shell-overview-view-traffic]
@@ -2552,6 +2730,7 @@ A command added here finds its row with
   "k" #'agent-shell-overview-kill
   "u" #'agent-shell-overview-toggle-unread
   "z" #'agent-shell-overview-toggle-mute
+  "T" #'agent-shell-overview-set-topic
   "c" #'agent-shell-overview-new
   "N" #'agent-shell-overview-new-in-project
   "r" #'agent-shell-overview-reload

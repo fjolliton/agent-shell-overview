@@ -62,6 +62,7 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 | `C`           | Detailed, standard or compact list on the side    |
 | `u`           | Mark unread / read                                |
 | `z`           | Mute / unmute                                     |
+| `T`           | Set the session's topic (empty to clear it)       |
 | `k`           | Kill                                              |
 | `c` / `N`     | New shell / new shell in the session's project    |
 | `r` / `R`     | Reload (resume the session) / restart (new one)   |
@@ -71,6 +72,20 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 | `w`           | Move the overview to the next side                |
 | `g` / `q`     | Refresh / close                                   |
 | `mouse-1` / `mouse-3` | Show the session / context menu           |
+
+## Topics
+
+A session can have a topic, set with `T` (or `M-x agent-shell-overview-set-topic`
+in the shell itself), which completes on the topics of the project's other
+sessions. Within a project group, the sessions without a topic come first, then
+the sessions of each topic under a foldable header of their own, ordered by
+name with the name sort and otherwise by their first session; parked sessions
+come last in each. A session in the Parked group, or any session when the
+overview does not group by project, shows its topic after its location instead (`~/ns · PAC files`). The topic is the buffer-local
+variable `agent-shell-overview-topic`, which the package does not save: to keep
+it across restarts, save it from `agent-shell-overview-topic-functions`, which
+runs after it changes, and restore it as you would the mute state. Rows from
+`agent-shell-overview-entry-functions` have a topic through their `:topic` key.
 
 ## Customization
 
@@ -115,7 +130,8 @@ example, a state of your own and a column (complete versions of both are in
 
 Rows that are not shell buffers come from `agent-shell-overview-entry-functions`;
 `agent-shell-overview-refresh-hook` runs on each polling tick;
-`agent-shell-overview-mute-functions` runs after a shell is muted or unmuted.
+`agent-shell-overview-mute-functions` runs after a shell is muted or unmuted,
+and `agent-shell-overview-topic-functions` after its topic changes.
 Projects come from project.el, so `.project` files and `project-find-functions`
 apply; `agent-shell-overview-worktree-functions` lifts a worktree to its main
 project (git worktrees, also of bare repositories, by default).
