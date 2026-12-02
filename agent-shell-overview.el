@@ -1421,7 +1421,10 @@ ROOT in the Parked group, or (topic ROOT . NAME) for the topic NAME in
 the group of the project ROOT; the header of either of the last two is
 indented under that of its group, without the parent directory.  It
 shows a fold marker, the name, the number of ROWS, the glyph of a
-FOLDED group, and the parent directory against the right edge."
+FOLDED group, and the parent directory against the right edge.  The
+header of a FOLDED group holding a shell shown in a window of the frame
+is tinted as the row of that shell would be, see
+`agent-shell-overview--print-entry'."
   (let* ((width (agent-shell-overview--table-width))
          (dim 'agent-shell-overview-dim)
          (sub (consp project))
@@ -1466,6 +1469,8 @@ FOLDED group, and the parent directory against the right edge."
                (propertize parent 'face dim)
                " ")
        'agent-shell-overview-group project
+       ;; The shells a folded group hides, for the tint of its header.
+       'agent-shell-overview-hidden (and folded (mapcar #'cdr rows))
        'keymap agent-shell-overview-group-map
        'mouse-face 'highlight
        'help-echo (cond (topic (format "Topic %s in %s" (cddr project) path))
@@ -1945,8 +1950,9 @@ segment, see `agent-shell-overview-detail-functions', keeps it."
 (defun agent-shell-overview--print-entry (id cells)
   "Insert the table entry of row ID with CELLS, as a clickable row.
 A live shell among the first ten of the drawing shows its number, and a
-shell shown in a window of the frame has its row tinted.  With a nil ID, insert
-the first cell alone, as a line that is no row."
+shell shown in a window of the frame has its row tinted, or the header
+of the folded group that hides its row.  With a nil ID, insert the first
+cell alone, as a line that is no row."
   ;; A group header, or a row before any, opens a section, set off by a
   ;; dashed line from the section above it, and by half a line from the
   ;; lines above the first one, but not at the top of the buffer.
@@ -1993,7 +1999,12 @@ the first cell alone, as a line that is no row."
         (add-text-properties start (1- (point))
                              (list 'keymap agent-shell-overview-row-map
                                    'rear-nonsticky t)))
-    (insert (aref cells 0))))
+    (let ((start (point)))
+      (insert (aref cells 0))
+      (when (seq-some (lambda (hidden)
+                        (and (bufferp hidden) (memq hidden agent-shell-overview--visible)))
+                      (get-text-property 0 'agent-shell-overview-hidden (aref cells 0)))
+        (add-face-text-property start (point) 'agent-shell-overview-visible t)))))
 
 (defun agent-shell-overview--row-start (id)
   "Return the position of the first line of the row of ID, or nil.
