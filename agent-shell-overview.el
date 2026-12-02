@@ -44,7 +44,9 @@
 ;; takes the place of the first of them among the sessions without a
 ;; topic, in the current sort, parked sessions last.  A session in the
 ;; Parked group, or any session when the overview does not group by
-;; project, shows its topic after its location instead.  The package
+;; project, shows its topic after its location instead.  `T' on the
+;; header of a topic renames it in every session of the project, or
+;; merges it into another topic.  The package
 ;; does not save the topics: a configuration can, with
 ;; `agent-shell-overview-topic-functions', as it can the mute state.
 ;;
@@ -76,8 +78,8 @@
 ;;   `agent-shell-overview-add-column' inserts one.  The narrow list
 ;;   shows the columns that are not built-in on its time line.
 ;; - `agent-shell-overview-entry-functions' adds rows that are not shell
-;;   buffers, as plists with their own state, title, time, directory and
-;;   actions.
+;;   buffers, as plists with their own state, title, time, directory,
+;;   topic and actions.
 ;; - `agent-shell-overview-help-functions' gives the row of a shell its
 ;;   tooltip.
 ;; - `agent-shell-overview-refresh-hook' runs on each polling tick,
@@ -370,6 +372,12 @@ plists, the entries, with these keys:
   it never asks for attention, and is listed in the Parked group, see
   `agent-shell-overview-parked-group'; otherwise nil.
 - `:topic': its topic, a string, or nil; see `agent-shell-overview-topic'.
+- `:set-topic': a function called with the entry and its new topic, a
+  trimmed non-blank string, or nil to clear it, which stores that topic
+  where the entry comes from.  `T' calls it, on the row of the entry or
+  to rename its topic, see `agent-shell-overview-set-topic', and the
+  overview is redrawn after it.  Without it, the topic of the entry
+  cannot be changed from the overview.
 - `:goto': a function called with the entry to go to it, from the most
   recently used ordinary window, which is selected.  RET and a click
   call it, and the overview is redrawn after it.
@@ -502,7 +510,8 @@ under a header of their own, which folds them, at the place of the
 first of them among the shells without a topic, in the current sort,
 parked shells last; a shell in the Parked group, or any shell when the
 overview does not group by project, shows its topic after its location
-instead.  See `agent-shell-overview-set-topic', which sets it.")
+instead.  See `agent-shell-overview-set-topic', which sets it, or
+renames it in all the rows of the project.")
 
 (defvar-local agent-shell-overview--subscriptions nil
   "The event subscriptions of this agent shell, see `agent-shell-subscribe-to'.")
@@ -2626,47 +2635,143 @@ shell."
          (lambda () (agent-shell-overview--toggle-mute shell))))
     (agent-shell-overview--toggle-mute (or shell (current-buffer)))))
 
-(defun agent-shell-overview--project-topics (shell)
-  "Return the topics of the live agent shells in the project of SHELL.
-The project is that of its directory, see `agent-shell-overview--location'."
-  (when-let* ((directory (agent-shell-overview--directory shell)))
-    (let ((project (car (agent-shell-overview--location directory))))
-      (delete-dups
-       (seq-keep (lambda (other)
-                   (and (when-let* ((directory (agent-shell-overview--directory other)))
-                          (equal (car (agent-shell-overview--location directory)) project))
-                        (agent-shell-overview--topic other)))
-                 (agent-shell-overview-shells))))))
+(defun agent-shell-overview--project (id)
+  "Return the project root of row ID, or nil for a row without a directory.
+See `agent-shell-overview--location'."
+  (when-let* ((directory (agent-shell-overview--directory id)))
+    (car (agent-shell-overview--location directory))))
+
+(defun agent-shell-overview--project-rows (root)
+  "Return the ids of the rows of the project ROOT, shells and entries.
+The entries are those `agent-shell-overview-entry-functions' gives now,
+and the rows the current filter hides are included."
+  (seq-filter (lambda (id) (equal (agent-shell-overview--project id) root))
+              (append (agent-shell-overview-shells)
+                      (agent-shell-overview--entries))))
+
+(defun agent-shell-overview--project-topics (root)
+  "Return the topics of the rows of the project ROOT, shells and entries."
+  (and root
+       (delete-dups
+        (seq-keep #'agent-shell-overview--topic
+                  (agent-shell-overview--project-rows root)))))
+
+(defun agent-shell-overview--topic-settable-p (id)
+  "Return non-nil if the topic of row ID can be set.
+That of a live shell can, and that of an entry with a `:set-topic'
+function, see `agent-shell-overview-entry-functions'."
+  (if (agent-shell-overview--entry-p id)
+      (functionp (plist-get id :set-topic))
+    (buffer-live-p id)))
+
+(defun agent-shell-overview--change-topic (id topic)
+  "Set the topic of row ID to TOPIC, a non-blank string or nil.
+A shell has its topic set by `agent-shell-overview--set-topic', unless
+it already has it; an entry by its `:set-topic' function, see
+`agent-shell-overview-entry-functions'."
+  (if (agent-shell-overview--entry-p id)
+      (funcall (plist-get id :set-topic) id topic)
+    (unless (equal topic (buffer-local-value 'agent-shell-overview-topic id))
+      (agent-shell-overview--set-topic id topic))))
+
+(defun agent-shell-overview--rename-topic (root name topic)
+  "Give TOPIC to every row of the project ROOT whose topic is NAME.
+TOPIC is a non-blank string, possibly an existing topic, which the rows
+then join, or nil, which clears their topic.  Show how many rows were
+changed, and how many were left as they were because their topic
+cannot be set, see `agent-shell-overview--topic-settable-p'."
+  (let ((renamed 0) (left 0))
+    (dolist (id (agent-shell-overview--project-rows root))
+      (when (equal (agent-shell-overview--topic id) name)
+        (if (not (agent-shell-overview--topic-settable-p id))
+            (setq left (1+ left))
+          (agent-shell-overview--change-topic id topic)
+          (setq renamed (1+ renamed)))))
+    (let ((rows (lambda (n) (format "%d row%s" n (if (= n 1) "" "s")))))
+      (message "%s%s"
+               (if topic
+                   (format "Topic %s renamed to %s in %s" name topic
+                           (funcall rows renamed))
+                 (format "Topic %s cleared in %s" name (funcall rows renamed)))
+               (if (> left 0)
+                   (format ", %s left unchanged (topic not settable)"
+                           (funcall rows left))
+                 "")))))
+
+(defun agent-shell-overview--read-topic (row)
+  "Read the new topic of ROW, as `agent-shell-overview-set-topic' does.
+ROW is a shell, an entry, or the key (topic ROOT . NAME) of a topic
+sub-group."
+  (pcase row
+    (`(topic ,root . ,name)
+     (completing-read (format "Rename topic %s to: " name)
+                      (remove name (agent-shell-overview--project-topics root))
+                      nil nil name))
+    (_
+     (completing-read (format "Topic of %s (empty to clear): "
+                              (if (agent-shell-overview--entry-p row)
+                                  (agent-shell-overview--title-of row)
+                                (buffer-name row)))
+                      (agent-shell-overview--project-topics
+                       (agent-shell-overview--project row))
+                      nil nil (agent-shell-overview--topic row)))))
+
+(defun agent-shell-overview--topic-target ()
+  "Return what `agent-shell-overview-set-topic' acts on interactively.
+In the overview, it is the row at point, or the key (topic ROOT . NAME)
+of the topic sub-header at point; elsewhere, the current agent shell.
+Signal a user error when there is none."
+  (if (derived-mode-p 'agent-shell-overview-mode)
+      (let ((header (and (not (agent-shell-overview-row-at-point))
+                         (get-text-property (pos-bol) 'agent-shell-overview-group))))
+        (cond ((eq (car-safe header) 'topic) header)
+              (header (user-error "Only the header of a topic can be renamed"))
+              ((when-let* ((entry (agent-shell-overview--entry)))
+                 (and (agent-shell-overview--topic-settable-p entry) entry)))
+              (t (agent-shell-overview--shell))))
+    (unless (derived-mode-p 'agent-shell-mode)
+      (user-error "Not an agent shell"))
+    (current-buffer)))
 
 ;;;###autoload
-(defun agent-shell-overview-set-topic (shell topic)
-  "Set the topic of agent SHELL to TOPIC, a string, and redraw the overview.
-TOPIC is trimmed, and a blank one clears the topic of SHELL.  See
-`agent-shell-overview-topic' and `agent-shell-overview-topic-functions'.
-Interactively, SHELL is the shell of the row at point in the overview,
-and elsewhere the current agent shell; TOPIC is read with completion on
-the topics of the shells of its project, starting from its current
-topic."
+(defun agent-shell-overview-set-topic (row topic)
+  "Set the topic of ROW to TOPIC, a string, and redraw the overview.
+ROW is an agent shell, an entry with a `:set-topic' function, see
+`agent-shell-overview-entry-functions', or the key (topic ROOT . NAME)
+of a topic sub-group, which renames the topic NAME: every row of the
+project ROOT with that topic takes TOPIC, including those the overview
+folds, hides or lists in the Parked group, see
+`agent-shell-overview--rename-topic'.  TOPIC is trimmed, and a blank one
+clears the topic.  See `agent-shell-overview-topic' and
+`agent-shell-overview-topic-functions'.
+
+Interactively, ROW is the row at point in the overview, or the topic of
+the sub-header at point, and elsewhere the current agent shell.  TOPIC
+is read with completion on the topics of the rows of its project,
+starting from its current topic; to rename a topic, on the other topics
+of the project, starting from its name."
   (interactive
-   (let ((shell (if (derived-mode-p 'agent-shell-overview-mode)
-                    (agent-shell-overview--shell)
-                  (current-buffer))))
-     (unless (and (buffer-live-p shell)
-                  (with-current-buffer shell (derived-mode-p 'agent-shell-mode)))
-       (user-error "Not an agent shell"))
-     (list shell
-           (completing-read (format "Topic of %s (empty to clear): " (buffer-name shell))
-                            (agent-shell-overview--project-topics shell)
-                            nil nil (agent-shell-overview--topic shell)))))
-  (unless (and (buffer-live-p shell)
-               (with-current-buffer shell (derived-mode-p 'agent-shell-mode)))
-    (user-error "Not an agent shell"))
+   (let ((row (agent-shell-overview--topic-target)))
+     (list row (agent-shell-overview--read-topic row))))
   (let ((topic (and topic (not (string-blank-p topic)) (string-trim topic))))
-    (unless (equal topic (buffer-local-value 'agent-shell-overview-topic shell))
-      (agent-shell-overview--set-topic shell topic))
-    (if topic
-        (message "Topic of %s: %s" (buffer-name shell) topic)
-      (message "No topic for %s" (buffer-name shell))))
+    (pcase row
+      (`(topic ,root . ,name)
+       (agent-shell-overview--rename-topic root name topic))
+      ((guard (agent-shell-overview--entry-p row))
+       (unless (agent-shell-overview--topic-settable-p row)
+         (user-error "The topic of this row cannot be set"))
+       (agent-shell-overview--change-topic row topic)
+       (if topic
+           (message "Topic of %s: %s" (agent-shell-overview--title-of row) topic)
+         (message "No topic for %s" (agent-shell-overview--title-of row))))
+      (_
+       (unless (and (buffer-live-p row)
+                    (with-current-buffer row (derived-mode-p 'agent-shell-mode)))
+         (user-error "Not an agent shell"))
+       (agent-shell-overview--change-topic row topic)
+       (if topic
+           (message "Topic of %s: %s" (buffer-name row) topic)
+         (message "No topic for %s" (buffer-name row))))))
   (agent-shell-overview-refresh))
 
 (easy-menu-define agent-shell-overview-menu nil

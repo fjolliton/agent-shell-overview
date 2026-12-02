@@ -62,7 +62,7 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 | `C`           | Detailed, standard or compact list on the side    |
 | `u`           | Mark unread / read                                |
 | `z`           | Mute / unmute                                     |
-| `T`           | Set the session's topic (empty to clear it)       |
+| `T`           | Set the session's topic, or rename the topic on its header |
 | `k`           | Kill                                              |
 | `c` / `N`     | New shell / new shell in the session's project    |
 | `r` / `R`     | Reload (resume the session) / restart (new one)   |
@@ -77,7 +77,7 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 
 A session can have a topic, set with `T` (or `M-x agent-shell-overview-set-topic`
 in the shell itself), which completes on the topics of the project's other
-sessions. Within a project group, the sessions of each topic are listed under a
+sessions; an empty answer clears it. Within a project group, the sessions of each topic are listed under a
 foldable header of their own, which takes the place of the topic's first session
 among the sessions without a topic, in the current sort; parked sessions come
 last, in the group as in each topic. A session in the Parked group, or any
@@ -85,7 +85,16 @@ session when the overview does not group by project, shows its topic after its l
 variable `agent-shell-overview-topic`, which the package does not save: to keep
 it across restarts, save it from `agent-shell-overview-topic-functions`, which
 runs after it changes, and restore it as you would the mute state. Rows from
-`agent-shell-overview-entry-functions` have a topic through their `:topic` key.
+`agent-shell-overview-entry-functions` have a topic through their `:topic` key,
+and `T` changes it through their `:set-topic` function, called with the entry
+and the new topic (nil to clear it); without one, their topic cannot be changed
+from the overview.
+
+`T` on the header of a topic renames it: every session of the project with that
+topic takes the new name, including the folded or filtered ones and those in the
+Parked group. An existing name merges the two topics, and an empty one clears
+the topic of all of them. The message counts the sessions renamed, and the
+entries left as they were for lack of `:set-topic`.
 
 ## Customization
 
