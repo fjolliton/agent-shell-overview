@@ -77,11 +77,11 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 
 A session can have a topic, set with `T` (or `M-x agent-shell-overview-set-topic`
 in the shell itself), which completes on the topics of the project's other
-sessions. Within a project group, the sessions without a topic come first, then
-the sessions of each topic under a foldable header of their own, ordered by
-name with the name sort and otherwise by their first session; parked sessions
-come last in each. A session in the Parked group, or any session when the
-overview does not group by project, shows its topic after its location instead (`~/ns · PAC files`). The topic is the buffer-local
+sessions. Within a project group, the sessions of each topic are listed under a
+foldable header of their own, which takes the place of the topic's first session
+among the sessions without a topic, in the current sort; parked sessions come
+last, in the group as in each topic. A session in the Parked group, or any
+session when the overview does not group by project, shows its topic after its location instead (`~/ns · PAC files`). The topic is the buffer-local
 variable `agent-shell-overview-topic`, which the package does not save: to keep
 it across restarts, save it from `agent-shell-overview-topic-functions`, which
 runs after it changes, and restore it as you would the mute state. Rows from

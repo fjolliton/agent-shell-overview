@@ -40,12 +40,13 @@
 ;;
 ;; A session can be given a topic with `T', see
 ;; `agent-shell-overview-topic'.  Within its project group, the sessions
-;; of a topic are listed under a foldable header of their own, after
-;; those without a topic, its parked sessions last.  A session in the
+;; of a topic are listed under a foldable header of their own, which
+;; takes the place of the first of them among the sessions without a
+;; topic, in the current sort, parked sessions last.  A session in the
 ;; Parked group, or any session when the overview does not group by
-;; project, shows its topic after its location instead.  The package does not save the topics: a
-;; configuration can, with `agent-shell-overview-topic-functions', as
-;; it can the mute state.
+;; project, shows its topic after its location instead.  The package
+;; does not save the topics: a configuration can, with
+;; `agent-shell-overview-topic-functions', as it can the mute state.
 ;;
 ;; At the bottom or top of the frame, the overview is a table; on the
 ;; left or right, a narrow list where each session takes several lines.
@@ -497,11 +498,11 @@ sets it.")
 (defvar-local agent-shell-overview-topic nil
   "The topic of this agent shell, a string, or nil.
 Within its project group, the overview lists the shells of a topic
-under a header of their own, which folds them, after the shells without
-a topic, its parked shells last; a shell in the Parked group, or any
-shell when the overview does not group by project, shows its topic after
-its location instead.  See
-`agent-shell-overview-set-topic', which sets it.")
+under a header of their own, which folds them, at the place of the
+first of them among the shells without a topic, in the current sort,
+parked shells last; a shell in the Parked group, or any shell when the
+overview does not group by project, shows its topic after its location
+instead.  See `agent-shell-overview-set-topic', which sets it.")
 
 (defvar-local agent-shell-overview--subscriptions nil
   "The event subscriptions of this agent shell, see `agent-shell-subscribe-to'.")
@@ -891,6 +892,18 @@ the overview groups by project.  A row of the Parked group, see
               ((stringp project)))
     (cons 'topic (cons project topic))))
 
+(defun agent-shell-overview--nested-p (id)
+  "Return non-nil if row ID is listed under a sub-header.
+That is the header of a topic, see `agent-shell-overview--topic-group',
+or of a project in the Parked group when the overview groups by
+project, see `agent-shell-overview--parked-entries'.  Such a row is
+indented 2 columns further than the others."
+  (or (and (agent-shell-overview--grouped-p)
+           (agent-shell-overview--in-parked-group-p id)
+           (agent-shell-overview--directory id)
+           t)
+      (and (agent-shell-overview--topic-group id) t)))
+
 (defun agent-shell-overview--attention-p (row)
   "Return non-nil if ROW, a (STATE . ID) pair, asks for attention.
 Its state is one of `agent-shell-overview-attention-states', and it is
@@ -1254,19 +1267,26 @@ headers are rows too."
 They follow `agent-shell-overview-columns'.  In the horizontal layout, a
 cell with a `help-echo' on a segment has the tooltip of its column on
 the rest, as `tabulated-list-print-col' gives a cell without one, since
-it keeps that of a cell only when the cell starts with it."
-  (vconcat (mapcar (lambda (column)
-                     (let ((cell (funcall (nth 2 column) id state)))
-                       (when (and (eq agent-shell-overview--layout 'horizontal)
-                                  (text-property-not-all 0 (length cell) 'help-echo nil cell))
-                         (setq cell (copy-sequence cell))
-                         (agent-shell-overview--put-missing
-                          0 (length cell) 'help-echo
-                          (concat (nth 0 column) ": " (substring-no-properties cell))
-                          cell))
-                       cell))
-                   agent-shell-overview-columns)
-           (list state)))
+it keeps that of a cell only when the cell starts with it.  There, the
+title of a row under a sub-header, see `agent-shell-overview--nested-p',
+is indented 2 columns, as the sub-header is under that of its group."
+  (let* ((horizontal (eq agent-shell-overview--layout 'horizontal))
+         (nested (and horizontal (agent-shell-overview--nested-p id))))
+    (vconcat (mapcar (lambda (column)
+                       (let ((cell (funcall (nth 2 column) id state)))
+                         (when (and horizontal
+                                    (text-property-not-all 0 (length cell) 'help-echo nil cell))
+                           (setq cell (copy-sequence cell))
+                           (agent-shell-overview--put-missing
+                            0 (length cell) 'help-echo
+                            (concat (nth 0 column) ": " (substring-no-properties cell))
+                            cell))
+                         (if (and nested
+                                  (eq (nth 2 column) #'agent-shell-overview-column-title))
+                             (concat "  " cell)
+                           cell)))
+                     agent-shell-overview-columns)
+             (list state))))
 
 (defun agent-shell-overview--cell (id cells function)
   "Return the cell of the column of FUNCTION among CELLS of row ID.
@@ -1522,31 +1542,28 @@ a topic are in a sub-group, see `agent-shell-overview--topic-entries'."
                  (agent-shell-overview--topic-entries (cdr group)))
                 (t (mapcar #'agent-shell-overview--row-entry (cdr group)))))))
 
-;; In the horizontal layout, a row under a sub-header is not indented, so
-;; the rows that are in none come before the first one.
 (defun agent-shell-overview--topic-entries (rows)
   "Return the table entries of the (STATE . ID) ROWS of a project group.
-The rows in no topic sub-group come first, see
-`agent-shell-overview--topic-group', in the order of ROWS, which puts
-the parked ones last, as it does in each topic; then the sub-group of
-each topic, see
-`agent-shell-overview--group-entries', by name with the name sort and
-otherwise in the order of their first row."
-  (let (plain topics)
+The rows in no topic sub-group, see `agent-shell-overview--topic-group',
+and the sub-group of each topic, see `agent-shell-overview--group-entries',
+are in the order of ROWS, which puts the parked rows last: a sub-group
+takes the place of its first row, and keeps its rows in that order."
+  (let (topics sequence)
+    ;; SEQUENCE holds the rows, (STATE . ID), and the sub-groups,
+    ;; ((topic ROOT . NAME) . ROWS) with their ROWS in reverse.
     (dolist (row rows)
-      (if-let* ((topic (agent-shell-overview--topic-group (cdr row))))
-          (if-let* ((group (assoc topic topics)))
-              (push row (cdr group))
-            (push (list topic row) topics))
-        (push row plain)))
-    (setq topics (mapcar (lambda (group) (cons (car group) (nreverse (cdr group))))
-                         (nreverse topics)))
-    (when (eq (agent-shell-overview--current-sort) 'name)
-      (setq topics (agent-shell-overview--sort-by
-                    (lambda (group) (downcase (cddar group)))
-                    topics)))
-    (append (mapcar #'agent-shell-overview--row-entry (nreverse plain))
-            (mapcan #'agent-shell-overview--group-entries topics))))
+      (let* ((key (agent-shell-overview--topic-group (cdr row)))
+             (group (and key (assoc key topics))))
+        (cond (group (push row (cdr group)))
+              (key (push (list key row) topics)
+                   (push (car topics) sequence))
+              (t (push row sequence)))))
+    (mapcan (lambda (item)
+              (if (consp (car item))
+                  (agent-shell-overview--group-entries
+                   (cons (car item) (reverse (cdr item))))
+                (list (agent-shell-overview--row-entry item))))
+            (nreverse sequence))))
 
 ;; A parked row in a project goes under a header with its name, so that its
 ;; location is relative to it, as in a project group.
@@ -1748,11 +1765,7 @@ of its detail and idle time."
                ;; and the rest are 2 columns further, under its name.  The
                ;; lines stop one column short of the edge, as the parent
                ;; directory of the header does.
-               (nested (or (and (agent-shell-overview--grouped-p)
-                                (agent-shell-overview--in-parked-group-p id)
-                                (agent-shell-overview--directory id)
-                                t)
-                           (and (agent-shell-overview--topic-group id) t)))
+               (nested (agent-shell-overview--nested-p id))
                (indent (if nested "       " "     "))
                (width (- agent-shell-overview-vertical-width (length indent) 2))
                (start (point)))
