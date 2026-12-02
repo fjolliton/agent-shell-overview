@@ -144,6 +144,10 @@ and `agent-shell-overview-topic-functions` after its topic changes.
 Projects come from project.el, so `.project` files and `project-find-functions`
 apply; `agent-shell-overview-worktree-functions` lifts a worktree to its main
 project (git worktrees, also of bare repositories, by default).
+`agent-shell-overview-start-time-function` tells when a shell started, which
+then orders the `age` sort, for instance to keep the age of a resumed session.
+`agent-shell-overview-display-buffer` shows a buffer next to the overview,
+keeping the focus there, as the `:preview` of an entry may.
 A shell resuming a session that replays its history shows no time until its
 next turn, unless its buffer sets `agent-shell-overview-restored-time` to the
 time of the last activity of the saved session.
@@ -193,9 +197,10 @@ error) from the window the shell starts from.
 
 ## Extras
 
-The `extras/` directory holds optional add-ons, crash detection and a memory
-column, each a global minor mode, off until enabled. They are not on the
-`load-path` of the package; add the directory to use them:
+The `extras/` directory holds optional add-ons, crash detection, a memory
+column, and saved and shelved sessions, each a global minor mode, off until
+enabled. They are not on the `load-path` of the package; add the directory to
+use them:
 
 ```elisp
 (add-to-list 'load-path
@@ -205,6 +210,8 @@ column, each a global minor mode, off until enabled. They are not on the
 (agent-shell-overview-crash-mode 1)
 (require 'agent-shell-overview-memory)
 (agent-shell-overview-memory-mode 1)
+(require 'agent-shell-overview-sessions)
+(agent-shell-overview-sessions-mode 1)
 ```
 
 See [extras/README.md](extras/README.md) for what they do and how to configure

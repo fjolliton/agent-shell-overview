@@ -82,6 +82,11 @@
 ;;   topic and actions.
 ;; - `agent-shell-overview-help-functions' gives the row of a shell its
 ;;   tooltip.
+;; - `agent-shell-overview-start-time-function' tells when a shell
+;;   started, which orders the `age' sort, for instance to keep the age
+;;   of a session it resumed.
+;; - `agent-shell-overview-display-buffer' shows a buffer next to the
+;;   overview, as the `:preview' of an entry may.
 ;; - `agent-shell-overview-refresh-hook' runs on each polling tick,
 ;;   before the overview is redrawn.
 ;; - `agent-shell-overview-mute-functions' runs after a shell is muted or
@@ -352,6 +357,18 @@ Each is called with a live agent shell buffer, and returns a key of
 `agent-shell-overview-states' or nil.  The first non-nil result is the
 state of the shell, see `agent-shell-overview-state'.")
 
+(defvar agent-shell-overview-start-time-function nil
+  "Function telling when an agent shell started, or nil.
+It is called with a live agent shell buffer, and returns a Lisp
+timestamp, integer seconds included, or nil when unknown.  When set,
+the shells are ordered by it, oldest first, those it gives no time
+last, and those started at the same time in the order they were
+registered: this is the order of `agent-shell-overview-shells', of the
+`age' sort and of the numbers of the shells.  When nil, the shells are
+in the order they were registered.  It runs at every redraw, so it must
+only read what is already known.  The overview is not redrawn when a
+start time changes: call `agent-shell-overview-refresh' then.")
+
 (defvar agent-shell-overview-help-functions nil
   "Functions giving the tooltip of the row of an agent shell.
 Each is called with a live agent shell buffer, and returns a string or
@@ -382,7 +399,8 @@ plists, the entries, with these keys:
   recently used ordinary window, which is selected.  RET and a click
   call it, and the overview is redrawn after it.
 - `:preview': a function called with the entry to show it, keeping the
-  focus in the overview; without it, the echo area shows its help.
+  focus in the overview, as `agent-shell-overview-display-buffer' does;
+  without it, the echo area shows its help.
 - `:kill': a function called with the entry to remove it, which asks for
   confirmation itself if need be; the overview is redrawn after it.
 - `:help': a string, or a function called with the entry returning a
@@ -579,9 +597,18 @@ It follows from the side the buffer was last shown on.")
 ;;;; Registry and attention
 
 (defun agent-shell-overview-shells ()
-  "Return the live agent shells, oldest first."
+  "Return the live agent shells, oldest first.
+They are in the order they were registered, or by start time when
+`agent-shell-overview-start-time-function' is set."
   (setq agent-shell-overview--shells
-        (seq-filter #'buffer-live-p agent-shell-overview--shells)))
+        (seq-filter #'buffer-live-p agent-shell-overview--shells))
+  (if-let* ((function agent-shell-overview-start-time-function))
+      (seq-sort-by (lambda (buffer)
+                     (if-let* ((time (ignore-errors (funcall function buffer))))
+                         (float-time time)
+                       1.0e+INF))
+                   #'< agent-shell-overview--shells)
+    agent-shell-overview--shells))
 
 (defun agent-shell-overview-title (buffer)
   "Return the session title of agent shell BUFFER, or its buffer name.
@@ -2381,22 +2408,29 @@ A negative N moves back.  See `agent-shell-overview--find-row'."
   (when-let* ((window (agent-shell-overview--window)))
     (delete-window window)))
 
-(defun agent-shell-overview--display ()
-  "Show the shell on this row in an ordinary window and return that window.
-The window already showing it is preferred over the most recently used
-one.  Without an ordinary window, `display-buffer' places it; a user
-error tells when it cannot."
-  (let* ((shell (agent-shell-overview--shell))
-         (windows (agent-shell-overview--ordinary-windows))
-         (window (or (seq-find (lambda (window) (eq (window-buffer window) shell))
+(defun agent-shell-overview-display-buffer (buffer)
+  "Show BUFFER in an ordinary window of this frame and return that window.
+An ordinary window is neither a side window nor dedicated, so it is not
+the overview's.  The window already showing BUFFER is preferred over the
+most recently used one.  Without an ordinary window, `display-buffer'
+places it; a user error tells when it cannot.  The selected window stays
+selected, so that the `:preview' of an entry can show a buffer of its
+own with it, see `agent-shell-overview-entry-functions'."
+  (let* ((windows (agent-shell-overview--ordinary-windows))
+         (window (or (seq-find (lambda (window) (eq (window-buffer window) buffer))
                                windows)
                      (car windows))))
     (if window
         (progn
-          (set-window-buffer window shell)
+          (set-window-buffer window buffer)
           window)
-      (or (display-buffer shell)
-          (user-error "No window to show %s in" (buffer-name shell))))))
+      (or (display-buffer buffer)
+          (user-error "No window to show %s in" (buffer-name buffer))))))
+
+(defun agent-shell-overview--display ()
+  "Show the shell on this row in an ordinary window and return that window.
+See `agent-shell-overview-display-buffer'."
+  (agent-shell-overview-display-buffer (agent-shell-overview--shell)))
 
 (defun agent-shell-overview--goto-entry (entry)
   "Go to ENTRY with its `:goto' function.
