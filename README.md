@@ -64,7 +64,7 @@ Any key will do; the author binds `agent-shell-overview` to `F10` and
 | `z`           | Mute / unmute                                     |
 | `T`           | Set the session's topic, or rename the topic on its header |
 | `k`           | Kill                                              |
-| `c` / `N`     | New shell / new shell in the session's project    |
+| `c` / `N`     | New shell / new shell in the project and topic at point |
 | `r` / `R`     | Reload (resume the session) / restart (new one)   |
 | `m` / `M`     | Set the session mode / model                      |
 | `C-c C-c`     | Interrupt                                         |
@@ -95,6 +95,10 @@ topic takes the new name, including the folded or filtered ones and those in the
 Parked group. An existing name merges the two topics, and an empty one clears
 the topic of all of them. The message counts the sessions renamed, and the
 entries left as they were for lack of `:set-topic`.
+
+`N` on a session starts a new one in its project with its topic; on the header
+of a topic, a new session in that topic; on the header of a project, a new
+session in that project without a topic.
 
 ## Customization
 

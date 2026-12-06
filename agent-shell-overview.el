@@ -46,9 +46,11 @@
 ;; Parked group, or any session when the overview does not group by
 ;; project, shows its topic after its location instead.  `T' on the
 ;; header of a topic renames it in every session of the project, or
-;; merges it into another topic.  The package
-;; does not save the topics: a configuration can, with
-;; `agent-shell-overview-topic-functions', as it can the mute state.
+;; merges it into another topic.  `N' starts a session in the project
+;; of the session or header at point, with the topic of that session or
+;; topic header.  The package does not save the topics: a configuration
+;; can, with `agent-shell-overview-topic-functions', as it can the mute
+;; state.
 ;;
 ;; At the bottom or top of the frame, the overview is a table; on the
 ;; left or right, a narrow list where each session takes several lines.
@@ -2569,20 +2571,57 @@ client down.  An entry is removed with its `:kill' function instead, see
   (agent-shell-overview-leave)
   (agent-shell-new-shell))
 
+(defun agent-shell-overview--new-target ()
+  "Return (ROOT . TOPIC), where `agent-shell-overview-new-in-project' starts.
+On a row, ROOT is the project root of the directory of the shell or
+entry, see `agent-shell-overview--directory', as
+`agent-shell-overview--location' finds it, and TOPIC its topic, see
+`agent-shell-overview--topic'.  On the header of the topic NAME of the
+project ROOT, they are ROOT and NAME; on the header of a project, its
+root and nil.  Signal a user error on any other line."
+  (if-let* ((id (agent-shell-overview-row-at-point)))
+      (let ((directory (or (agent-shell-overview--directory id)
+                           (user-error "No directory for this row"))))
+        (cons (car (agent-shell-overview--location directory))
+              (agent-shell-overview--topic id)))
+    (pcase (get-text-property (pos-bol) 'agent-shell-overview-group)
+      (`(topic ,root . ,name) (cons root name))
+      ;; A project in the Parked group.
+      (`(parked . ,(and (pred stringp) root)) (cons root nil))
+      ((and (pred stringp) root) (cons root nil))
+      ('nil (user-error "No agent shell on this line"))
+      (_ (user-error "No project on this header")))))
+
 (defun agent-shell-overview-new-in-project ()
-  "Start a new agent shell at the project root of the row at point.
-The project is that of the directory of the shell or entry, see
-`agent-shell-overview--directory', as `agent-shell-overview--location'
-finds it, whether the overview groups by project or not."
+  "Start a new agent shell at the project root of the row or header at point.
+On a row, the project is that of the directory of the shell or entry,
+see `agent-shell-overview--directory', as
+`agent-shell-overview--location' finds it, whether the overview groups
+by project or not, and the new shell takes the topic of the row, if
+any.  On the header of a topic, the new shell is in its project and
+takes that topic; on the header of a project, it is in that project,
+without a topic.  The topic is set by
+`agent-shell-overview--set-topic', which runs
+`agent-shell-overview-topic-functions'."
   (interactive)
-  (let* ((id (or (agent-shell-overview-row-at-point)
-                 (user-error "No agent shell on this line")))
-         (directory (or (agent-shell-overview--directory id)
-                        (user-error "No directory for this row")))
-         (root (car (agent-shell-overview--location directory))))
+  (pcase-let* ((`(,root . ,topic) (agent-shell-overview--new-target))
+               (shell nil)
+               (record (lambda ()
+                        (unless shell
+                          (setq shell (current-buffer))))))
     (agent-shell-overview-leave)
-    (let ((default-directory root))
-      (agent-shell-new-shell))))
+    ;; The new shell is the first buffer to run `agent-shell-mode-hook',
+    ;; which agent-shell runs once the buffer is fully set up.  None does
+    ;; when the choice of the agent is cancelled.
+    (add-hook 'agent-shell-mode-hook record)
+    (unwind-protect
+        (let ((default-directory root))
+          (agent-shell-new-shell))
+      (remove-hook 'agent-shell-mode-hook record))
+    ;; Set before the next redisplay, whose change of window buffers
+    ;; redraws the overview, see `agent-shell-overview--on-buffer-change'.
+    (when (and topic (buffer-live-p shell))
+      (agent-shell-overview--set-topic shell topic))))
 
 ;;;###autoload
 (defun agent-shell-overview-reload ()
