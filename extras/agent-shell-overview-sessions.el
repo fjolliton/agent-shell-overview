@@ -863,6 +863,13 @@ see `agent-shell-overview-display-buffer'."
 
 ;;;; Overview entries
 
+(defun agent-shell-overview-sessions--no-transcript (session title)
+  "Describe shelved SESSION of title TITLE, which has no transcript."
+  (format "Shelved %s, in %s, since %s; no transcript"
+          title
+          (abbreviate-file-name (plist-get session :directory))
+          (format-time-string "%F %R" (plist-get session :shelved))))
+
 (defun agent-shell-overview-sessions--shelved-help (_entry)
   "Return the help of the overview row of a shelved session."
   (substitute-command-keys
@@ -885,9 +892,10 @@ Return non-nil if such a session is shelved."
 (defun agent-shell-overview-sessions--entry (session)
   "Return the overview entry of shelved SESSION.
 See `agent-shell-overview-entry-functions'.  It is in the Parked group,
-in state `shelved', its time that of its shelving.  Going to it resumes
-it, and killing it forgets it, both after confirmation; previewing it
-shows its latest transcript, see
+in state `shelved', its time that of its shelving.  Going to it shows
+its preview, then resumes it after confirmation, the preview staying
+shown if declined; killing it forgets it after confirmation.  Its
+preview is its latest transcript, see
 `agent-shell-overview-sessions-latest-transcript'.  Its topic can be
 set.  Its id is (shelved . ID), ID its session id, so that it is
 `equal' to no other row."
@@ -902,19 +910,27 @@ set.  Its id is (shelved . ID), ID its session id, so that it is
           :group 'parked
           :goto
           (lambda (_entry)
-            ;; A quit, unlike a plain return, has the overview select
-            ;; again the window it left.
-            (unless (y-or-n-p (format "Resume shelved session %s? " title))
-              (signal 'quit nil))
+            ;; The transcript is shown before the question and stays
+            ;; shown if it is declined; without one, the question tells
+            ;; what the preview would.  A quit, unlike a plain return,
+            ;; has the overview select again the window it left.
+            (let ((file (agent-shell-overview-sessions-latest-transcript session)))
+              (when file
+                (agent-shell-overview-sessions--show-transcript file title))
+              (unless (y-or-n-p
+                       (if file
+                           (format "Resume shelved session %s? " title)
+                         (format "%s; resume it? "
+                                 (agent-shell-overview-sessions--no-transcript
+                                  session title))))
+                (signal 'quit nil)))
             (agent-shell-overview-sessions--unshelve session))
           :preview
           (lambda (_entry)
             (if-let* ((file (agent-shell-overview-sessions-latest-transcript session)))
                 (agent-shell-overview-sessions--show-transcript file title)
-              (message "Shelved %s, in %s, since %s; no transcript; %s resumes it"
-                       title
-                       (abbreviate-file-name (plist-get session :directory))
-                       (format-time-string "%F %R" (plist-get session :shelved))
+              (message "%s; %s resumes it"
+                       (agent-shell-overview-sessions--no-transcript session title)
                        (substitute-command-keys
                         (concat "\\<agent-shell-overview-mode-map>"
                                 "\\[agent-shell-overview-goto-keep]")))))
