@@ -933,18 +933,6 @@ the overview groups by project.  A row of the Parked group, see
               ((stringp project)))
     (cons 'topic (cons project topic))))
 
-(defun agent-shell-overview--nested-p (id)
-  "Return non-nil if row ID is listed under a sub-header.
-That is the header of a topic, see `agent-shell-overview--topic-group',
-or of a project in the Parked group when the overview groups by
-project, see `agent-shell-overview--parked-entries'.  Such a row is
-indented 2 columns further than the others."
-  (or (and (agent-shell-overview--grouped-p)
-           (agent-shell-overview--in-parked-group-p id)
-           (agent-shell-overview--directory id)
-           t)
-      (and (agent-shell-overview--topic-group id) t)))
-
 (defun agent-shell-overview--attention-p (row)
   "Return non-nil if ROW, a (STATE . ID) pair, asks for attention.
 Its state is one of `agent-shell-overview-attention-states', and it is
@@ -1303,16 +1291,20 @@ headers are rows too."
                            (nthcdr 3 column)))
                  agent-shell-overview-columns)))
 
-(defun agent-shell-overview--cells (id state)
-  "Return the cells of row ID in STATE, followed by STATE.
+(defun agent-shell-overview--cells (id state &optional guide)
+  "Return the cells of row ID in STATE, followed by GUIDE and STATE.
 They follow `agent-shell-overview-columns'.  In the horizontal layout, a
 cell with a `help-echo' on a segment has the tooltip of its column on
 the rest, as `tabulated-list-print-col' gives a cell without one, since
-it keeps that of a cell only when the cell starts with it.  There, the
-title of a row under a sub-header, see `agent-shell-overview--nested-p',
-is indented 2 columns, as the sub-header is under that of its group."
+it keeps that of a cell only when the cell starts with it.  GUIDE is the
+tree guide of a row under a sub-header, see
+`agent-shell-overview--group-entries', or nil, which gives an empty
+string.  In the horizontal layout, the title starts with it, in the
+face `agent-shell-overview-dim'; the vertical layout draws it from the
+cell before STATE, see `agent-shell-overview--print-vertical'."
   (let* ((horizontal (eq agent-shell-overview--layout 'horizontal))
-         (nested (and horizontal (agent-shell-overview--nested-p id))))
+         (guide (or guide ""))
+         (nested (and horizontal (not (string-empty-p guide)))))
     (vconcat (mapcar (lambda (column)
                        (let ((cell (funcall (nth 2 column) id state)))
                          (when (and horizontal
@@ -1324,10 +1316,11 @@ is indented 2 columns, as the sub-header is under that of its group."
                             cell))
                          (if (and nested
                                   (eq (nth 2 column) #'agent-shell-overview-column-title))
-                             (concat "  " cell)
+                             (concat (propertize guide 'face 'agent-shell-overview-dim)
+                                     cell)
                            cell)))
                      agent-shell-overview-columns)
-             (list state))))
+             (list guide state))))
 
 (defun agent-shell-overview--cell (id cells function)
   "Return the cell of the column of FUNCTION among CELLS of row ID.
@@ -1374,6 +1367,27 @@ vertical layout, and that of the selected window in the horizontal one."
   (if (eq agent-shell-overview--layout 'vertical)
       (1- agent-shell-overview-vertical-width)
     (window-max-chars-per-line)))
+
+(defun agent-shell-overview--title-column ()
+  "Return the column where the title of a row out of a sub-group starts.
+In the vertical layout, it is 5, after the number and the state glyph.
+In the horizontal one, it follows `tabulated-list-padding' and the
+columns of `agent-shell-overview-columns' before the title column, each
+taking its width and its `:pad-right', 1 by default, as
+`tabulated-list-print-col' places them; without a title column, it is
+the padding.  The fold marker of a sub-header and the tree guides of
+its rows are in that column, see `agent-shell-overview--group-header'."
+  (if (eq agent-shell-overview--layout 'vertical)
+      5
+    (let* ((padding (max tabulated-list-padding 0))
+           (column padding)
+           (columns agent-shell-overview-columns))
+      (while (and columns
+                  (not (eq (nth 2 (car columns)) #'agent-shell-overview-column-title)))
+        (setq column (+ column (nth 1 (car columns))
+                        (or (plist-get (nthcdr 3 (car columns)) :pad-right) 1)))
+        (pop columns))
+      (if columns column padding))))
 
 ;; `tabulated-list-mode-map' makes mouse-1 on a `mouse-face' follow a link,
 ;; which turns it into mouse-2.
@@ -1423,10 +1437,12 @@ ROWS are the (STATE . ID) rows of a folded group.  A parked row, see
   "Return the table entry of the header line of group PROJECT.
 PROJECT is a project root, `parked', (parked . ROOT) for the project
 ROOT in the Parked group, or (topic ROOT . NAME) for the topic NAME in
-the group of the project ROOT; the header of either of the last two is
-indented under that of its group, without the parent directory.  It
-shows a fold marker, the name, the number of ROWS, the glyph of a
-FOLDED group, and the parent directory against the right edge.  The
+the group of the project ROOT.  It shows a fold marker, the name, the
+number of ROWS, the glyph of a FOLDED group, and the parent directory
+against the right edge.  The header of either of the last two, a
+sub-header, has no parent directory, and its fold marker is in the
+title column, see `agent-shell-overview--title-column', above the tree
+guides of its rows, so that its name starts where their titles do.  The
 header of a FOLDED group holding a shell shown in a window of the frame
 is tinted as the row of that shell would be, see
 `agent-shell-overview--print-entry'."
@@ -1439,7 +1455,11 @@ is tinted as the row of that shell would be, see
                      (sub (abbreviate-file-name (directory-file-name (cdr project))))
                      (parked "Parked")
                      (t (abbreviate-file-name (directory-file-name project)))))
-         (left (concat (propertize (concat (if sub "   " " ") (if folded "⏵ " "⏷ "))
+         (left (concat (propertize (concat (if sub
+                                               (make-string
+                                                (agent-shell-overview--title-column) ?\s)
+                                             " ")
+                                           (if folded "⏵ " "⏷ "))
                                    'face dim)
                        (propertize (if topic (cddr project) (file-name-nondirectory path))
                                    'face (cond (topic 'agent-shell-overview-topic)
@@ -1580,12 +1600,21 @@ ROWS are (STATE . ID) pairs, and KEY gives the sort key of a row, see
 They are its header line, see `agent-shell-overview--group-header',
 followed by the entries of its (STATE . ID) ROWS unless PROJECT is in
 `agent-shell-overview--folded'.  In the group of a project, the rows of
-a topic are in a sub-group, see `agent-shell-overview--topic-entries'."
-  (let ((folded (member (car group) agent-shell-overview--folded)))
+a topic are in a sub-group, see `agent-shell-overview--topic-entries'.
+In a sub-group, whose PROJECT is a cons, each row hangs from the
+sub-header by a tree guide, see `agent-shell-overview--cells': \"├ \",
+and \"└ \" on the last one."
+  (let ((folded (member (car group) agent-shell-overview--folded))
+        (last (1- (length (cdr group)))))
     (cons (agent-shell-overview--group-header (car group) (cdr group) folded)
           (cond (folded nil)
                 ((stringp (car group))
                  (agent-shell-overview--topic-entries (cdr group)))
+                ((consp (car group))
+                 (seq-map-indexed (lambda (row index)
+                                    (agent-shell-overview--row-entry
+                                     row (if (= index last) "└ " "├ ")))
+                                  (cdr group)))
                 (t (mapcar #'agent-shell-overview--row-entry (cdr group)))))))
 
 (defun agent-shell-overview--topic-entries (rows)
@@ -1657,9 +1686,11 @@ without a directory come first, without one."
                            (append (seq-remove #'car projects)
                                    (seq-filter #'car projects)))))))))
 
-(defun agent-shell-overview--row-entry (row)
-  "Return the table entry of ROW, a (STATE . ID) pair."
-  (list (cdr row) (agent-shell-overview--cells (cdr row) (car row))))
+(defun agent-shell-overview--row-entry (row &optional guide)
+  "Return the table entry of ROW, a (STATE . ID) pair.
+GUIDE is its tree guide under a sub-header, see
+`agent-shell-overview--cells'."
+  (list (cdr row) (agent-shell-overview--cells (cdr row) (car row) guide)))
 
 (defun agent-shell-overview--table ()
   "Return the table entries: the rows the current filter selects, by group.
@@ -1839,7 +1870,9 @@ detail, then the other columns, ending in a newline.  See
 `agent-shell-overview--vertical-mode': in the standard mode, the third
 is left out; in the compact mode, they are one line of its NUMBER,
 state, title, preceded by a mark in a worktree, the essential segments
-of its detail and idle time."
+of its detail and idle time.  Under a sub-header, the title follows the
+tree guide of the row, and the lines after the first start under the
+title."
   (pcase-let* ((state (aref cells (1- (length cells))))
                (`(,glyph ,_ ,face) (agent-shell-overview--state-spec state))
                (mode (agent-shell-overview--vertical-mode))
@@ -1857,14 +1890,22 @@ of its detail and idle time."
                (idle (agent-shell-overview--cell
                       id cells #'agent-shell-overview-column-idle))
                (detail (agent-shell-overview--detail id))
-               ;; The number sits under the fold marker of the group header, the
-               ;; glyph under the project name, and the rest under the title;
-               ;; under a project of the Parked group or a topic, the glyph
-               ;; and the rest are 2 columns further, under its name.  The
+               ;; The number sits under the fold marker of the group header,
+               ;; the glyph under the project name, and the rest under the
+               ;; title, in the title column.  Under a sub-header, whose
+               ;; fold marker is in the title column, the tree guide of the
+               ;; row, see `agent-shell-overview--cells', is there, and the
+               ;; rest 2 columns further, under the name of the sub-header.
+               ;; The next lines of a row that is not the last of its
+               ;; sub-group continue the guide down to the next row.  The
                ;; lines stop one column short of the edge, as the parent
                ;; directory of the header does.
-               (nested (agent-shell-overview--nested-p id))
-               (indent (if nested "       " "     "))
+               (guide (aref cells (- (length cells) 2)))
+               (indent (concat (make-string (agent-shell-overview--title-column) ?\s)
+                               (pcase guide
+                                 ("" "")
+                                 ("├ " (propertize "│ " 'face 'agent-shell-overview-dim))
+                                 (_ "  "))))
                (width (- agent-shell-overview-vertical-width (length indent) 2))
                (start (point)))
     (cl-flet ((right (text used)
@@ -1896,10 +1937,12 @@ of its detail and idle time."
                                          (string-width detail)))
                                (+ (length indent) width) detail)
                               detail))))))
-      (insert " " (agent-shell-overview--number-cell number) (if nested "   " " ")
+      (insert " " (agent-shell-overview--number-cell number) " "
               (propertize glyph 'face face)
-              ;; The title starts on its column, after a glyph of any width.
-              (agent-shell-overview--align 1 (length indent) ""))
+              ;; The guide and title start on their column, after a glyph of
+              ;; any width.
+              (agent-shell-overview--align 1 (agent-shell-overview--title-column) "")
+              (propertize guide 'face 'agent-shell-overview-dim))
       (if (eq mode 'detailed)
           ;; The title and idle time, the location and detail, then the
           ;; other columns.
