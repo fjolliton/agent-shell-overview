@@ -1375,8 +1375,8 @@ In the horizontal one, it follows `tabulated-list-padding' and the
 columns of `agent-shell-overview-columns' before the title column, each
 taking its width and its `:pad-right', 1 by default, as
 `tabulated-list-print-col' places them; without a title column, it is
-the padding.  The fold marker of a sub-header and the tree guides of
-its rows are in that column, see `agent-shell-overview--group-header'."
+the padding.  The name of a sub-header and the tree guides of its rows
+are in that column, see `agent-shell-overview--group-header'."
   (if (eq agent-shell-overview--layout 'vertical)
       5
     (let* ((padding (max tabulated-list-padding 0))
@@ -1440,9 +1440,9 @@ ROOT in the Parked group, or (topic ROOT . NAME) for the topic NAME in
 the group of the project ROOT.  It shows a fold marker, the name, the
 number of ROWS, the glyph of a FOLDED group, and the parent directory
 against the right edge.  The header of either of the last two, a
-sub-header, has no parent directory, and its fold marker is in the
-title column, see `agent-shell-overview--title-column', above the tree
-guides of its rows, so that its name starts where their titles do.  The
+sub-header, has no parent directory, and its name starts in the title
+column, see `agent-shell-overview--title-column', where the titles of
+the rows around it start and the tree guides of its rows hang.  The
 header of a FOLDED group holding a shell shown in a window of the frame
 is tinted as the row of that shell would be, see
 `agent-shell-overview--print-entry'."
@@ -1457,9 +1457,10 @@ is tinted as the row of that shell would be, see
                      (t (abbreviate-file-name (directory-file-name project)))))
          (left (concat (propertize (concat (if sub
                                                (make-string
-                                                (agent-shell-overview--title-column) ?\s)
+                                                (max 1 (- (agent-shell-overview--title-column) 2))
+                                                ?\s)
                                              " ")
-                                           (if folded "⏵ " "⏷ "))
+                                           (if folded "▶ " "▼ "))
                                    'face dim)
                        (propertize (if topic (cddr project) (file-name-nondirectory path))
                                    'face (cond (topic 'agent-shell-overview-topic)
@@ -1893,9 +1894,9 @@ title."
                ;; The number sits under the fold marker of the group header,
                ;; the glyph under the project name, and the rest under the
                ;; title, in the title column.  Under a sub-header, whose
-               ;; fold marker is in the title column, the tree guide of the
+               ;; name starts in the title column, the tree guide of the
                ;; row, see `agent-shell-overview--cells', is there, and the
-               ;; rest 2 columns further, under the name of the sub-header.
+               ;; rest 2 columns further.
                ;; The next lines of a row that is not the last of its
                ;; sub-group continue the guide down to the next row.  The
                ;; lines stop one column short of the edge, as the parent
