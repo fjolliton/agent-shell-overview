@@ -1544,7 +1544,7 @@ frame of a daemon that has none, and else at once.  See
 ;;;; Mode
 
 (defconst agent-shell-overview-sessions--state
-  '(shelved "⏸" "Shelved" agent-shell-overview-dim agent-shell-overview-dim)
+  '(shelved "‖" "Shelved" agent-shell-overview-dim agent-shell-overview-dim)
   "The state of the rows of the shelved sessions in the overview.")
 
 (defconst agent-shell-overview-sessions--menu-items
