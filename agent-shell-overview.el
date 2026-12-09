@@ -260,7 +260,7 @@ See `agent-shell-overview-add-column'."
   '((blocked "●" "Blocked" agent-shell-overview-blocked nil)
     (finished "✔" "Done" agent-shell-overview-finished bold)
     (busy "☐" "Working" agent-shell-overview-busy nil)
-    (ready "–" "Idle" agent-shell-overview-dim nil)
+    (ready "◌" "Idle" agent-shell-overview-dim nil)
     (killed "✕" "Killed" agent-shell-overview-dim nil))
   "The states of the rows of the overview, in the order of the state sort.
 Each is (STATE GLYPH LABEL FACE TITLE-FACE): GLYPH and LABEL show the
