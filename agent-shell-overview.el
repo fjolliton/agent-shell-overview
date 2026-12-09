@@ -1950,13 +1950,16 @@ title."
               (agent-shell-overview--align 1 column ""))
       (if (eq mode 'detailed)
           ;; The title and idle time, the location and detail, then the
-          ;; other columns.
+          ;; other columns, from the title column of the rows out of a
+          ;; sub-group on every row, so that they line up from row to row.
           (let ((title (truncate-string-to-width
-                        title (max 1 (- width 1 (string-width idle))) nil nil "…")))
+                        title (max 1 (- width 1 (string-width idle))) nil nil "…"))
+                (base (agent-shell-overview--title-column)))
             (insert (propertize title 'face title-face))
             (right idle (string-width title))
             (location)
-            (agent-shell-overview--insert-extra-columns cells indent width))
+            (agent-shell-overview--insert-extra-columns
+             cells (substring indent 0 base) (+ width (- (length indent) base))))
         ;; The first line ends with the idle time, preceded in the compact
         ;; mode by the essential segments of the detail, up to half of it.
         (let* ((one (eq mode 'compact))
