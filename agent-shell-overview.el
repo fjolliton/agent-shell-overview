@@ -1871,8 +1871,9 @@ detail, then the other columns, ending in a newline.  See
 `agent-shell-overview--vertical-mode': in the standard mode, the third
 is left out; in the compact mode, they are one line of its NUMBER,
 state, title, preceded by a mark in a worktree, the essential segments
-of its detail and idle time.  Under a sub-header, the title follows the
-tree guide of the row, and the lines after the first start under the
+of its detail and idle time.  Under a sub-header, the row starts with
+its tree guide, under the fold marker of the sub-header, followed by
+the state and the title, and the lines after the first start under the
 title."
   (pcase-let* ((state (aref cells (1- (length cells))))
                (`(,glyph ,_ ,face) (agent-shell-overview--state-spec state))
@@ -1894,19 +1895,23 @@ title."
                ;; The number sits under the fold marker of the group header,
                ;; the glyph under the project name, and the rest under the
                ;; title, in the title column.  Under a sub-header, whose
-               ;; name starts in the title column, the tree guide of the
-               ;; row, see `agent-shell-overview--cells', is there, and the
-               ;; rest 2 columns further.
-               ;; The next lines of a row that is not the last of its
-               ;; sub-group continue the guide down to the next row.  The
-               ;; lines stop one column short of the edge, as the parent
-               ;; directory of the header does.
+               ;; fold marker is where the glyph of the other rows is, the
+               ;; tree guide of the row, see `agent-shell-overview--cells',
+               ;; is there, the glyph under the name of the sub-header, and
+               ;; the rest 2 columns further.  The next lines of a row that
+               ;; is not the last of its sub-group continue the guide down
+               ;; to the next row.  The lines stop one column short of the
+               ;; edge, as the parent directory of the header does.
                (guide (aref cells (- (length cells) 2)))
-               (indent (concat (make-string (agent-shell-overview--title-column) ?\s)
-                               (pcase guide
-                                 ("" "")
-                                 ("├ " (propertize "│ " 'face 'agent-shell-overview-dim))
-                                 (_ "  "))))
+               (nested (not (string-empty-p guide)))
+               (column (+ (agent-shell-overview--title-column) (if nested 2 0)))
+               (indent (if nested
+                           (concat (make-string (- column 4) ?\s)
+                                   (if (equal guide "├ ")
+                                       (propertize "│ " 'face 'agent-shell-overview-dim)
+                                     "  ")
+                                   "  ")
+                         (make-string column ?\s)))
                (width (- agent-shell-overview-vertical-width (length indent) 2))
                (start (point)))
     (cl-flet ((right (text used)
@@ -1939,11 +1944,10 @@ title."
                                (+ (length indent) width) detail)
                               detail))))))
       (insert " " (agent-shell-overview--number-cell number) " "
+              (propertize guide 'face 'agent-shell-overview-dim)
               (propertize glyph 'face face)
-              ;; The guide and title start on their column, after a glyph of
-              ;; any width.
-              (agent-shell-overview--align 1 (agent-shell-overview--title-column) "")
-              (propertize guide 'face 'agent-shell-overview-dim))
+              ;; The title starts on its column, after a glyph of any width.
+              (agent-shell-overview--align 1 column ""))
       (if (eq mode 'detailed)
           ;; The title and idle time, the location and detail, then the
           ;; other columns.
