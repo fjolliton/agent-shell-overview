@@ -243,7 +243,10 @@ built-in `agent-shell-overview-column-*' functions are shown there too,
 on a line of their own, each right-aligned in WIDTH plus 3 columns from
 the left, or, with a `:side-align' property of `right', against the
 right edge, after a space at least.  That is the only property of PROPS
-the side layout reads.
+the side layout reads.  Blank cells at the end of the line take no
+room; those with `:side-align' `right' go on a line of their own when
+they do not fit after the others, and text past the right edge is cut
+with \"…\".
 The standard and compact modes, see `agent-shell-overview-compact',
 leave them out.
 
@@ -1777,6 +1780,58 @@ The tenth shows 0, the key that goes to it."
       (propertize (format "%d" (% number 10)) 'face 'agent-shell-overview-dim)
     " "))
 
+(defun agent-shell-overview--insert-extra-columns (cells indent width)
+  "Insert the other columns of a row in the side layout, from its CELLS.
+They are those of `agent-shell-overview-columns' whose function is not
+built-in, on a line of their own after a newline and INDENT, unless all
+are blank, in WIDTH columns: each right-aligned in its width plus 3,
+from the left, and those with `:side-align' `right' joined and
+right-aligned against the right edge, after a space at least, or on a
+line of their own when they do not fit after the others.  Blank cells
+at the end of the others take no room, and the text is cut with \"…\"
+at the right edge."
+  (let ((end (+ (length indent) width))
+        (fields nil)
+        (pinned nil)
+        (used 0)
+        (columns ""))
+    (seq-do-indexed
+     (lambda (column index)
+       (unless (memq (nth 2 column) agent-shell-overview--builtin-columns)
+         (let ((cell (aref cells index)))
+           (if (eq (plist-get (nthcdr 3 column) :side-align) 'right)
+               (push cell pinned)
+             (push (cons cell (+ (nth 1 column) 3)) fields)))))
+     agent-shell-overview-columns)
+    ;; Blank cells at the end take no room; those before them keep their
+    ;; field, so that the next ones stay aligned from row to row.
+    (while (and fields (string-blank-p (substring-no-properties (caar fields))))
+      (pop fields))
+    (dolist (field (nreverse fields))
+      (let ((room (- width used)))
+        (when (> room 0)
+          (let* ((size (min room (max (cdr field) (string-width (car field)))))
+                 (cell (truncate-string-to-width (car field) size nil nil "…")))
+            (setq used (+ used size))
+            (setq columns
+                  (concat columns
+                          (agent-shell-overview--align
+                           (- size (string-width cell)) (+ (length indent) used) cell)
+                          cell))))))
+    (let ((pinned (truncate-string-to-width
+                   (string-join (nreverse pinned) " ") width nil nil "…")))
+      (when (string-blank-p (substring-no-properties pinned))
+        (setq pinned ""))
+      (unless (and (string-empty-p columns) (string-empty-p pinned))
+        (insert "\n" indent columns)
+        (unless (string-empty-p pinned)
+          (when (and (> used 0) (> (+ used 1 (string-width pinned)) width))
+            (insert "\n" indent)
+            (setq used 0))
+          (insert (agent-shell-overview--align
+                   (max 1 (- width used (string-width pinned))) end pinned)
+                  pinned))))))
+
 (defun agent-shell-overview--print-vertical (id cells number)
   "Insert the lines of row ID in the vertical layout, from its CELLS.
 They show its NUMBER, state, title and idle time, the location and
@@ -1847,38 +1902,13 @@ of its detail and idle time."
               (agent-shell-overview--align 1 (length indent) ""))
       (if (eq mode 'detailed)
           ;; The title and idle time, the location and detail, then the
-          ;; other columns on a line of their own when one of them is not
-          ;; blank: each right-aligned in its width plus 3, from the left,
-          ;; and those with `:side-align' `right' against the right edge.
+          ;; other columns.
           (let ((title (truncate-string-to-width
-                        title (max 1 (- width 1 (string-width idle))) nil nil "…"))
-                (used 0)
-                (columns "")
-                (pinned nil))
+                        title (max 1 (- width 1 (string-width idle))) nil nil "…")))
             (insert (propertize title 'face title-face))
             (right idle (string-width title))
             (location)
-            (seq-do-indexed
-             (lambda (column index)
-               (unless (memq (nth 2 column) agent-shell-overview--builtin-columns)
-                 (let ((cell (aref cells index))
-                       (field (+ (nth 1 column) 3)))
-                   (if (eq (plist-get (nthcdr 3 column) :side-align) 'right)
-                       (push cell pinned)
-                     (setq used (+ used (max field (string-width cell))))
-                     (setq columns
-                           (concat columns
-                                   (agent-shell-overview--align
-                                    (max 0 (- field (string-width cell)))
-                                    (+ (length indent) used) cell)
-                                   cell))))))
-             agent-shell-overview-columns)
-            (let ((pinned (string-join (nreverse pinned) " ")))
-              (unless (string-blank-p (substring-no-properties
-                                       (concat columns pinned)))
-                (insert "\n" indent columns)
-                (unless (string-empty-p pinned)
-                  (right pinned used)))))
+            (agent-shell-overview--insert-extra-columns cells indent width))
         ;; The first line ends with the idle time, preceded in the compact
         ;; mode by the essential segments of the detail, up to half of it.
         (let* ((one (eq mode 'compact))
